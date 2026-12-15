@@ -60,6 +60,12 @@ public:
         rawTap_ = std::move(tap);
     }
 
+    // A THIRD reader of the same ear (0-beat tune bar, 2026-12-14): the same
+    // raw stream, kept apart from the RTTY tap so neither unseats the other.
+    void setTuneTap(std::function<void(const float*, int)> tap) {
+        tuneTap_ = std::move(tap);
+    }
+
     // Linux: PipeWire can quietly hand parec a DIFFERENT source when the
     // asked-for one has vanished (live-found 2026-10-16: the SignaLink's
     // input node went missing and the RADIO ear recorded the HDMI speakers'
@@ -97,6 +103,7 @@ private:
     QByteArray carry_;                     // odd trailing byte between reads
     std::vector<std::complex<float>> buf_;
     std::function<void(const float*, int)> rawTap_;
+    std::function<void(const float*, int)> tuneTap_;
     std::vector<float> rawBuf_;
     bool nrOn_ = false;
     DenoiseState* nrSt_ = nullptr;         // lazily created, reset on start

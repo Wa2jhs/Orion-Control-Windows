@@ -417,6 +417,8 @@ void CwDeck::buildUi() {
         rxInfo_->setFixedWidth(
             rxInfo_->fontMetrics().horizontalAdvance("88 WPM · 8888 Hz") + 12);
         rxInfo_->setObjectName("cap");       // the shrink loop leaves it
+        tuneBar_ = new ttc::TuningBar(this);
+        r8->addWidget(tuneBar_);
         r8->addWidget(rxInfo_);
         status_ = new QLabel(this);
         status_->setStyleSheet(kCap);
@@ -652,6 +654,10 @@ void CwDeck::setRxWpm(int wpm) {
     rxInfo_->setText((rxWpm_ > 0 ? QString("%1 WPM").arg(rxWpm_)
                                  : QStringLiteral("— WPM"))
                      + "&nbsp;·&nbsp;" + hz);
+}
+
+void CwDeck::setTuning(const ttc::TuningModel::Reading& r) {
+    if (tuneBar_) tuneBar_->setReading(r);
 }
 
 void CwDeck::setRxPitch(double hz) {

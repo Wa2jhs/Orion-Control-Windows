@@ -2,6 +2,11 @@
 #include "ui/OnlineLogsDialog.h"
 
 #include <QCheckBox>
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QGuiApplication>
+#include <QMessageBox>
+#include <QUrl>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -71,7 +76,8 @@ OnlineLogsDialog::OnlineLogsDialog(QslUploader* up, QWidget* parent)
 
     // Each service occupies two grid rows: a spacer/separator row and the
     // content row — the separator lines are what make it read as a table.
-    const auto beginRow = [this](const char* name, const QString& svc) {
+    const auto beginRow = [this](const char* name, const QString& svc,
+                                 bool withEnable = true) {
         auto* sep = new QFrame(this);
         sep->setFrameShape(QFrame::HLine);
         sep->setStyleSheet("QFrame { color: #212b38; background: #212b38;"
@@ -83,6 +89,7 @@ OnlineLogsDialog::OnlineLogsDialog(QslUploader* up, QWidget* parent)
         l->setStyleSheet("QLabel { color: #e6edf5; font-weight: 600;"
                          " font-size: 14px; padding-top: 10px; }");
         grid_->addWidget(l, row_, 0, Qt::AlignTop);
+        if (!withEnable) return;
         auto* c = enableBox(svc);
         auto* cw = new QWidget(this);
         auto* cl = new QVBoxLayout(cw);
@@ -139,6 +146,21 @@ OnlineLogsDialog::OnlineLogsDialog(QslUploader* up, QWidget* parent)
         return b;
     };
 
+    const auto syncBtn = [this, testBtn](const char* svc) {
+        auto* b = testBtn("Sync");
+        b->setToolTip("Send every QSO this service has not acknowledged\n"
+                      "(the number is how many are waiting). Stops on the\n"
+                      "first failure; the services dedupe, so a QSO they\n"
+                      "already hold just answers 'duplicate'.");
+        const QString key = QLatin1String(svc);
+        syncBtns_.insert(key, b);
+        connect(b, &QPushButton::clicked, this, [this, key] {
+            up_->syncService(key);
+            refreshPending();
+        });
+        return b;
+    };
+
     // ---- LoTW ---------------------------------------------------------
     {
         beginRow("LoTW", "lotw");
@@ -187,7 +209,8 @@ OnlineLogsDialog::OnlineLogsDialog(QslUploader* up, QWidget* parent)
         pair(r, "QTH NICKNAME",
              field("eqsl/nickname", "optional", 110, false, this));
         auto* t = testBtn("Test");
-        testCol({t});
+        auto* sy = syncBtn("eqsl");
+        testCol({t, sy});
         resultLabel("eqsl");
         connect(t, &QPushButton::clicked, this,
                 [this] { up_->testEqsl(); });
@@ -209,39 +232,78 @@ OnlineLogsDialog::OnlineLogsDialog(QslUploader* up, QWidget* parent)
         note->setStyleSheet("QLabel { color: #5f6e7e; font-size: 11px; }");
         r2->insertWidget(r2->count() - 1, note);
         auto* t = testBtn("Test");
-        testCol({t});
+        auto* sy = syncBtn("qrz");
+        testCol({t, sy});
         resultLabel("qrz");
         connect(t, &QPushButton::clicked, this, [this] { up_->testQrz(); });
         ++row_;
     }
     // ---- ClubLog ------------------------------------------------------
+    // No application API key from Club Log, so no automatic uploads: write
+    // what they have not got as an ADIF file, open their upload page, and
+    // mark those QSOs sent once the operator has uploaded it.
     {
-        beginRow("ClubLog", "club");
+        beginRow("ClubLog", "club", false);
         auto* box = detailBox();
         auto* r = lineOf(box);
-        pair(r, "CALLSIGN",
-             field("club/call", "ClubLog callsign", 110, false, this));
-        pair(r, "PASSWORD", field("club/password", "", 120, true, this));
-        pair(r, "EMAIL",
-             field("club/email", "account email", 180, false, this));
-        auto* r2 = lineOf(box);
-        pair(r2, "APP API KEY", field("club/apikey", "", 240, true, this));
-        auto* note = new QLabel("issued per application — one email to "
-                                "ClubLog to request", this);
-        note->setStyleSheet("QLabel { color: #5f6e7e; font-size: 11px; }");
-        r2->insertWidget(r2->count() - 1, note);
-        auto* t = testBtn("Check");
-        testCol({t});
+        auto* note = new QLabel(
+            "Upload by hand: Write ADIF saves the QSOs Club Log has not got "
+            "and opens its upload page;\nchoose the file there, then press "
+            "Mark sent.", this);
+        note->setStyleSheet("QLabel { color: #8a99ab; font-size: 12px; }");
+        r->insertWidget(r->count() - 1, note);
+        auto* w = testBtn("Write ADIF");
+        auto* mk = testBtn("Mark sent");
+        clubWrite_ = w;
+        clubMark_ = mk;
+        w->setToolTip("Write every QSO not yet sent to Club Log into\n"
+                      "~/clublog-upload.adi, copy that path, and open\n"
+                      "Club Log's upload page in the browser");
+        mk->setToolTip("After the upload finished on Club Log's page:\n"
+                       "record the QSOs in that file as sent");
+        testCol({w, mk});
         resultLabel("club");
-        connect(t, &QPushButton::clicked, this, [this] {
-            const QSettings s;
-            const bool ok = !s.value("up/club/call").toString().isEmpty()
-                && !s.value("up/club/password").toString().isEmpty()
-                && !s.value("up/club/email").toString().isEmpty()
-                && !s.value("up/club/apikey").toString().isEmpty();
-            onResult("club", ok,
-                     ok ? "fields set — verified on first upload"
-                        : "fill callsign, password, email and app key");
+        connect(w, &QPushButton::clicked, this, [this] {
+            QList<qint64> ids;
+            const QString path = up_->writeClubLogAdif(&ids);
+            if (ids.isEmpty()) {
+                onResult("club", !path.isNull() || up_->pendingCount("club") == 0,
+                         up_->pendingCount("club") == 0
+                             ? QStringLiteral("nothing to send — all sent")
+                             : QStringLiteral("could not write the file"));
+                return;
+            }
+            QVariantList keep;
+            for (const qint64 id : ids) keep << id;
+            QSettings().setValue("up/club/written", keep);
+            QGuiApplication::clipboard()->setText(path);
+            QDesktopServices::openUrl(QUrl("https://clublog.org/upload.php"));
+            onResult("club", true,
+                     QString("%1 QSO(s) in %2 (path copied). Upload it on "
+                             "Club Log, then Mark sent.")
+                         .arg(ids.size()).arg(path));
+            refreshPending();
+        });
+        connect(mk, &QPushButton::clicked, this, [this] {
+            QList<qint64> ids;
+            for (const QVariant& v :
+                 QSettings().value("up/club/written").toList())
+                ids << v.toLongLong();
+            if (ids.isEmpty()) {
+                onResult("club", false, "write the ADIF file first");
+                return;
+            }
+            if (QMessageBox::question(
+                    this, "Mark sent",
+                    QString("Did Club Log accept the upload?\n\nThis "
+                            "records the %1 QSO(s) in clublog-upload.adi "
+                            "as sent.").arg(ids.size()))
+                != QMessageBox::Yes)
+                return;
+            const int n = up_->markSent("club", ids);
+            QSettings().remove("up/club/written");
+            onResult("club", true, QString("%1 QSO(s) marked sent").arg(n));
+            refreshPending();
         });
         ++row_;
     }
@@ -254,7 +316,8 @@ OnlineLogsDialog::OnlineLogsDialog(QslUploader* up, QWidget* parent)
              field("hrdlog/call", "your callsign", 110, false, this));
         pair(r, "UPLOAD CODE", field("hrdlog/code", "", 140, true, this));
         auto* t = testBtn("Check");
-        testCol({t});
+        auto* sy = syncBtn("hrdlog");
+        testCol({t, sy});
         resultLabel("hrdlog");
         connect(t, &QPushButton::clicked, this,
                 [this] { up_->testHrdlogNet(); });
@@ -319,7 +382,26 @@ OnlineLogsDialog::OnlineLogsDialog(QslUploader* up, QWidget* parent)
         connect(up_, &QslUploader::serviceResult, this,
                 [this](const QString& svc, bool ok, const QString& d) {
                     onResult(svc, ok, d);
+                    refreshPending();
                 });
+    refreshPending();
+}
+
+void OnlineLogsDialog::refreshPending() {
+    if (!up_) return;
+    for (auto it = syncBtns_.begin(); it != syncBtns_.end(); ++it) {
+        const int n = up_->pendingCount(it.key());
+        it.value()->setText(n > 0 ? QString("Sync (%1)").arg(n)
+                                  : QStringLiteral("Sync"));
+    }
+    if (clubWrite_) {
+        const int n = up_->pendingCount("club");
+        clubWrite_->setText(n > 0 ? QString("Write ADIF (%1)").arg(n)
+                                  : QStringLiteral("Write ADIF"));
+    }
+    if (clubMark_)
+        clubMark_->setEnabled(
+            !QSettings().value("up/club/written").toList().isEmpty());
 }
 
 QLineEdit* OnlineLogsDialog::field(const QString& key,

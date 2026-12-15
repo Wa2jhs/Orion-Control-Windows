@@ -206,7 +206,8 @@ senders and weak-signal cases are the hard set.
 | target | what | pairs with |
 |---|---|---|
 | `cwtest` | decoder quality matrix, prints % (full ~8 min, `--quick` ~90 s, `--only <substr>` isolates rows) | — |
-| `skimtest` | 10-station synthetic segment through the skimmer | — |
+| `skimtest` | 10-station synthetic segment through the skimmer; the live channel count (grow/shrink/clamp, threads per count); `skimtest bench` times a FULL bank at 24/36/48/64 (2026-11-13 on this Xeon: 7 / 9 / 9 / 11 % of real time on the feed thread) | — |
+| `rttyskimtest` | RTTY skimmer (`RttySkimmer`) on a synthetic 1 MS/s 20 m scene: five stations (one at +3 dB) spotted on their MARK frequency, "calling us" flagged, two carrier pairs + a keyed carrier give their channels back, a 3 kHz dial move mid-run, dead band silent, reach from a phone dial; prints the bank's cost (~9 % of one core). `--write <f.tciq> [secs]` saves the scene for `TTC_IQFILE` replay through the console | — |
 | `skimsrvtest` | RBN telnet protocol/format/throttle | — |
 | `not1mmtest` | Not1MM contest dupe sheet (`Not1mmLog`) vs a synthetic not1mm.json + ham.db + plugin: dupe_type 1/2/3/4, other contests ignored, Band fallback, inert while Not1MM isn't running; `--real` reads this station's Not1MM read-only | — |
 | `rigctldtest` | the :4532 rigctld server over TCP, no radio attached (PTT only raises the signal): Pat's (Winlink) exact sequence — `dump_caps` ping, `\chk_vfo`, `\get_freq`, `\set_freq`, `t`, `\set_ptt 1/0`, ONE line back each, stream stays aligned — plus the `+` extended form unchanged | — |
@@ -232,6 +233,7 @@ senders and weak-signal cases are the hard set.
 | `wktest` | WinKeyer wire format against a pty it drives itself — every timing command asserted against the K1EL WK3 manual's own worked examples, plus range clamping. Never touches `/dev/cwkeyer` | — |
 | `dsstest` | AetherSDR's own DssRenderer test (`tests/dsstest.cpp` = their dss_renderer_test): frequency frames, reprojection, overhang coverage, history | — |
 | `rttytest` | the RTTY core (`src/rtty`): ITA2 round trip, modulator -> demodulator loopback at 45.45/50/75 Bd and swept SNR (AWGN in 3 kHz: 100% to -3 dB, ~95% at -6), reversed tones, the IQ feed (mark +85 Hz about the channel), the AFC pulling in +80 / -180 Hz (and a no-AFC control that must lose), mismatched sense reads garbage, 30 s dead channel prints nothing, and the off-air IK3ORD capture when present (`--quick` skips the sub-zero rows) | — |
+| `tuningtest` | the 0-beat tune bar's model (`ui/TuningModel`, AetherSDR #1494 port, GPL-3) on synthetic keyed tones: CW centred / off high / off low, CWL mirrored, noise-only = no signal; RTTY two tones LSB/USB centred, +40 Hz off, USB mirrors LSB | — |
 | `nrtest` | noise-reduction ruler: keyed 550 Hz tone at swept SNR through {none, RNNoise, SpectralNr} into the audio-path decoder. Verdict 2026-07-16: RNNoise perfect to -6 dB; our SpectralNr lost and stays test-only | — |
 
 **Classic layout guard** (`tests/classic_guard.sh`, the Panel-layout work's
@@ -254,7 +256,7 @@ machinery: one fixed 300 px width, a button grid, a scrolling column of
 `ui/containers` boxes, drag-to-rearrange, saved order). ClassicLayout:
 "▲ BUTTONS" folds the grid (`classic/side/buttonsOpen`); the grid holds
 DISPLAY/SPOTS/AUDIO/SDR + the tools (moved there in `finish()`, old order)
-then the box toggles; boxes ROSE, TUNER, SOLAR, METER, BAND, MODE, RECEIVE
+then the box toggles; boxes ROSE, TUNER, SOLAR, METER, FILTER, BAND, MODE, RECEIVE
 (`classic/side/*`, separate from Panel's `panel/*`); the clock pinned at
 the sidebar foot; the TX bar along the whole window bottom. The top deck
 lost its menu corner and the "routing dead-center over the pan" rule.
@@ -279,6 +281,17 @@ SmartMTR included, click to cycle. The top-deck MeterHost of 2026-10-17
 (face bar, fixed 266 px by the arc's height) was reverted 2026-10-20: it
 cost 63 px of layout-min height and the operator wants that back for the
 pan. AetherSDR's faces are the sidebar box's job now.
+
+**FILTER box** (2026-12-15, `ui/FilterBox`): the receive filter's WIDTH as
+per-mode preset buttons (SSB 1.8-3K, CW 250/500/1K/1.8K, AM 3/4.5/6/9K
+indicated, FM 6K — AetherSDR's Orion backend lists, AM halved to our
+indicated units) plus CENTER (PBT 0), after AetherSDR's Orion filter row but
+stand-alone. Width ONLY: never PBT (the nominal low-cut isn't CAT-readable)
+and no per-mode memory (pulled 2026-12-09). Follows MAIN | SUB (`rxTarget_`);
+greyed while RTTY / FreeDV / SAM own the width. A click clears
+`sinceFilterEdit_` or the drag hold-off swallows the overlay repaint. The
+button is named CENTER, not "PBT 0": the classic guard script clicks the
+first "PBT 0" it finds. Guard screenshots differ by design (new button/box).
 
 **Panel layout** (opt-in, Setup → Window → Layout, `ui/layout=panel`,
 `TTC_LAYOUT=panel` in tests; applies on restart): `app/PanelLayout` answers
@@ -419,7 +432,37 @@ QRN spike gate, measured on a live lightning night's own capture.
   bank on phone ("waterfall shows CW sigs, no decodes" — the STFT view is
   ungated), and working phone is exactly when the band-wide window earns
   its keep. The bank now follows the SKIM toggle alone; `skim/cwOnly` is a
-  dead key.
+  dead key. **Channel count is the operator's** (SKIM ▾ → CW channels,
+  24 / 36 / 48 / 64, `skim/channels`, live — 2026-11-13, for CW contests):
+  the engine always builds `kMaxChannels` (64) decoders and uses the first
+  N; the OpenMP team grows with it (`threadsFor`: 4 / 5 / 6 / 8) and the
+  loop is `schedule(static, 1)` because the bank fills from channel 0. The
+  menu readout stays 24 rows (busy ones first, "N of M busy"). A full
+  64-channel bank measured 11 % of real time — top's ~35 % per skimmer
+  thread is OpenMP spin-wait, not work.
+- **0-beat tune bar** (2026-12-14, `ui/TuningBar` + `ui/TuningModel` + `dsp/TuningEstimator`, ported from AetherSDR #1494 via the Orion fork): visual only, never tunes. Reads the SignaLink audio through `AudioCwSource::setTuneTap` (its own tap, apart from RTTY's raw tap); a 500 ms timer in `ensureTuneModel()` feeds mode / `cw/pitchHz` / `rigBwHz_` / TX. CW: one scale, search + noise inside pitch +/- min(150, bw/2). RTTY (`setRtty`): two tones named by RF, centred only when both are. Bars sit left of the WPM/Hz readout in the CW deck, contest deck and CW window, and beside the mark/space meter in the RTTY deck.
+- **RTTY skimmer** (SKIM ▾ → Skim RTTY, `skim/rtty`, OFF by default,
+  `src/rtty/RttySkimmer`, 2026-11-13): independent of the CW bank and of
+  the RTTY deck. The band's RTTY window (`rttySegment`, by the dial's
+  BAND like the CW one; none on 160/6 m) is mixed to 0 Hz and decimated
+  to 125 ksps ONCE on the IQ worker (96-tap FIR, usable ±47.5 kHz), then
+  16 `RttyDemod` channels (`Params::iq`, mark +85 / space -85 about the
+  channel, AFC trim ±60 Hz) run on the slow stream — ~9 % of one core,
+  no OpenMP. The FINDER is its own 8192-pt spectrum (15 Hz/bin, ~0.5 s
+  average) looking for the RTTY shape: two humps 170 Hz apart, a valley
+  between, quiet flanks. A parked channel must open the contrast squelch
+  within 15 s, and an open one must print (>= 10 chars / 45 s), or it is
+  freed and that frequency ignored 2 min (carrier pairs). Calls: shape +
+  cty, spotted after CQ/DE/TEST/QRZ/TU context (once if in MASTER.SCP,
+  twice if not) or as a bare repeat (2 / 3); a bare call never unseats a
+  CQ-context call on the same frequency for 3 min (it is his caller).
+  Spots are kind 'R' at the MARK's RF under the existing RTTY chip, and
+  go out on the :7300 telnet feed as "RTTY" (the feed runs while either
+  skimmer does). 45.45 Bd / 170 Hz, normal sense only. `update()` on a
+  1 s tick re-mixes the slice when the LO moves. `TTC_RSKIMDBG=1` logs
+  finds / sightings / spots. NOT yet verified on air (no RTTY IQ capture
+  exists — ask the operator to record one via SDR ▾ during a RTTY
+  contest).
 
 - **SKIM view** (SKIM ▾ → Waterfall view): CW-Skimmer-style zoomed
   waterfall — `src/cw/SkimStft` (4096-pt STFT at ~125 ksps, 31 Hz/bin,
@@ -544,8 +587,8 @@ QRN spike gate, measured on a live lightning night's own capture.
   RECEIVE is `RttyDemod` on the RADIO's audio — the SignaLink capture the
   CW reader already owns (`AudioCwSource::setRawTap`), because decode from
   the Orion's ear beats the SDR IQ on air (operator's CW finding; the IQ
-  feed is kept in the demod — `process()` takes complex, mark at
-  +shift/2 — for a RTTY SKIMMER bank later, not built yet). Chain: two
+  feed in the demod — `process()` takes complex, mark at +shift/2 — is
+  what the RTTY skimmer bank runs on, see above). Chain: two
   recurrence-phasor mixers -> 1 ms boxcar -> 1 kHz -> one-bit boxcar per
   tone (non-coherent FSK matched filter) -> per-tone peak normalisation
   (fldigi's ATC idea, each peak clamped to >= -12 dB of the other or an
@@ -587,6 +630,34 @@ QRN spike gate, measured on a live lightning night's own capture.
   IK3ORD capture, which `rttytest` decodes from the deck's cold-start
   defaults when present (IK3ORD twice, or FAIL). Still unverified: the
   NARROW PBT offset.
+- **RTTY contests on the contest deck** (2026-11-13, built the evening
+  WAE RTTY opened): a `ContestDef` with `modeCategory == "RTTY"` makes
+  the deck key through the console's RTTY modem instead of the CW keyer
+  — `ContestDeck::setRttyKeyer` (the main window's `rttySend`, ONE over
+  per message, framed CR/LF like the RTTY deck's; Esc = `rttyAbort`) —
+  and read `RttyEngine::textDecoded` (`appendRttyRead`; the CW readers'
+  text is dropped while an RTTY contest is open). `keyedContest()` = CW
+  or RTTY: ESM on, Space is a text key; `modeNow()` logs RTTY (Cabrillo
+  RY); `{SNT}` expands to 599 and `cutNumbers = false` keeps the serial
+  in digits; ONE click on a call in RTTY READ grabs it. RTTY mode comes
+  on once when an RTTY contest is on the visible deck (edge-triggered in
+  the deck's 1 s feed; `setRttyMode` no longer pops the RTTY PNL deck
+  while the contest deck holds the slot) and again on the first send.
+  First definition: **WAE DX RTTY** (`DARC-WAEDC-RTTY`): everybody works
+  everybody, 1 pt, mults = country per band with W/VE/VK/ZL/ZS/JA/BY/PY/
+  UA9 by call area, weights 80x4 / 40x3 / high x2. **QTCs both ways**
+  (`ContestDef::qtcBothWays`): the QTC window gains Send | Receive.
+  Send is the CW leg's flow as one RTTY over (header twice); Receive is
+  a 10-row grid that fills itself from the print (`parseQtcText`: "QTC
+  12/5" header, "0031 DL1ABC 045" lines, dashes tolerated, an immediate
+  repeat dropped) until the operator edits a cell, with QRV / AGN / QSL
+  keys and Save. Received blocks live in `qtc_rcvd` exactly as copied
+  (never joined to our log), count in the score, in op-time and in the
+  10-per-station limit (sent + received), and export as QTC: lines with
+  US as receiver (`Cabrillo::build/selfCheck` take the rcvd list). Only
+  another continent qualifies (`QtcDialog::setCallCheck`, the deck
+  supplies cty). F7 QTC?, F8 QRV. PRAC stays CW-only. Never send from a
+  headless test: pacat into the SignaLink trips its VOX.
 - **One current QSO** (`src/log/QsoContext.h`, 2026-10-19): the station
   being worked — call, handle, name, QTH, grid, RST sent/received — held
   once and shared by the LOG and CW windows, so a call or report typed in
@@ -623,6 +694,22 @@ QRN spike gate, measured on a live lightning night's own capture.
   Orion = ASCII CAT, dual RX; Omni VII = binary CAT ("omni8"
   personality). Quirks are documented where they're handled — grep
   `live-verified` / `live-found`.
+- **Orion sub receiver** (2026-12-05, filters reverted 2026-12-09): the
+  RECEIVE box's MAIN | SUB row points AGC/THR/HNG/DCY, ATTEN/PRE, RF GAIN
+  and NR/NB/AN at either receiver (`rxTarget_`, per-RX cache `rxCtl_[2]`);
+  hardware NB, notch, SAF and the PBT box are main-only (greyed on SUB).
+  The radio's MODE/FILTER TRACK menus are ON (operator, 2026-12-09) — the
+  radio copies mode and filter to the sub, and the console never sets the
+  sub's mode or recalls widths. The 2026-12-05 tracking-off build (sub's
+  own mode, per-mode `filter/modeBw/*` memory, sub PBT on the toggle, B
+  edge anchor from the sub's mode) was pulled: its width learning filed a
+  front-panel/rigctld mode change's NEW width under the OLD mode (the main
+  mode needs two polls 5 s apart to be believed) and its recall then
+  overwrote the width just set. In git history (e32bec4) if tracking-off
+  is ever wanted again — fix that first. With tracking on and the radio's
+  front panel on SUB, the Orion ignores *RMM (main mode); keep its focus on
+  MAIN. That focus has NO CAT command (swept ?K A-Z and every top-level
+  query).
 
 ## Hard rules
 

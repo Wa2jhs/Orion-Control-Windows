@@ -131,6 +131,7 @@ add_executable(tentec-console
   src/ui/CompassRoseWidget.cpp  src/ui/CompassRoseWidget.h
   src/ui/TuneBoxWidget.cpp      src/ui/TuneBoxWidget.h
   src/ui/SolarWidget.cpp        src/ui/SolarWidget.h
+  src/ui/FilterBox.cpp          src/ui/FilterBox.h
   src/app/MainWindow.cpp        src/app/MainWindow.h
   src/app/MainWindowTuning.cpp  src/app/MainWindowOps.cpp
   src/app/MainWindowTools.cpp   src/app/MainWindowRtty.cpp
@@ -139,6 +140,7 @@ add_executable(tentec-console
   src/rtty/RttyDemod.cpp        src/rtty/RttyDemod.h
   src/rtty/RttyMod.cpp          src/rtty/RttyMod.h
   src/rtty/RttyEngine.cpp       src/rtty/RttyEngine.h
+  src/rtty/RttySkimmer.cpp      src/rtty/RttySkimmer.h
   src/rtty/RttyDeck.cpp         src/rtty/RttyDeck.h
   src/app/Voacap.cpp            src/app/Voacap.h
   src/app/Bands.h
@@ -164,6 +166,7 @@ add_executable(tentec-console
   src/ui/dss/DssRenderer.h
   src/log/Not1mmLog.cpp         src/log/Not1mmLog.h
   src/net/SolarClient.cpp       src/net/SolarClient.h
+  src/net/WeatherClient.cpp     src/net/WeatherClient.h
   src/net/FldigiClient.cpp      src/net/FldigiClient.h
   src/net/RotorClient.cpp       src/net/RotorClient.h
   src/net/RotorServer.cpp       src/net/RotorServer.h
@@ -248,6 +251,9 @@ add_executable(tentec-console
   src/dsp/ClientFinalLimiter.cpp src/dsp/ClientFinalLimiter.h
   src/ui/VoiceEqDialog.cpp      src/ui/VoiceEqDialog.h
   src/dsp/Fft.cpp               src/dsp/Fft.h
+  src/dsp/TuningEstimator.cpp   src/dsp/TuningEstimator.h
+  src/ui/TuningModel.cpp        src/ui/TuningModel.h
+  src/ui/TuningBar.cpp          src/ui/TuningBar.h
   src/dsp/TraceShaping.cpp      src/dsp/TraceShaping.h
   src/dsp/SpectrumComputer.cpp  src/dsp/SpectrumComputer.h
   src/sdr/SdrSource.h
@@ -382,6 +388,17 @@ add_executable(skimtest EXCLUDE_FROM_ALL
   src/cw/CwDecoder.cpp src/cw/FldigiCwEngine.cpp src/cw/SkimmerEngine.cpp)
 target_include_directories(skimtest PRIVATE src)
 target_link_libraries(skimtest PRIVATE Qt6::Core)
+if(OpenMP_CXX_FOUND)                # `skimtest bench` times the threaded bank
+  target_link_libraries(skimtest PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_executable(rttyskimtest EXCLUDE_FROM_ALL
+  tests/rttyskimtest.cpp
+  src/rtty/Ita2.cpp src/rtty/RttyDemod.cpp
+  src/rtty/RttySkimmer.cpp src/rtty/RttySkimmer.h
+  src/dsp/Fft.cpp)
+target_include_directories(rttyskimtest PRIVATE src)
+target_link_libraries(rttyskimtest PRIVATE Qt6::Core)
 
 add_executable(fldigitest EXCLUDE_FROM_ALL
   tests/fldigitest.cpp
@@ -813,3 +830,10 @@ if(BUILD_SDRPLAY)
 else()
   message(STATUS "SDRplay RSP source: disabled (-DBUILD_SDRPLAY=ON to enable)")
 endif()
+
+# 0-beat tune bar model on synthetic keyed tones (AetherSDR #1494 port).
+add_executable(tuningtest EXCLUDE_FROM_ALL
+  tests/tuningtest.cpp src/ui/TuningModel.cpp src/dsp/TuningEstimator.cpp
+  src/dsp/Fft.cpp)
+target_include_directories(tuningtest PRIVATE src)
+target_link_libraries(tuningtest PRIVATE Qt6::Core)

@@ -28,11 +28,15 @@ private:
                      const QString& def = QString());
     QCheckBox* enableBox(const QString& svc);
     void onResult(const QString& svc, bool ok, const QString& detail);
+    void refreshPending();
 
     QslUploader* up_;
     QGridLayout* grid_ = nullptr;
     int row_ = 0;
     QHash<QString, QLabel*> results_;      // svc -> result label
+    QHash<QString, QPushButton*> syncBtns_; // svc -> Sync button
+    QPushButton* clubWrite_ = nullptr;      // Club Log by hand
+    QPushButton* clubMark_ = nullptr;
 };
 
 } // namespace ttc

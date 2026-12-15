@@ -32,7 +32,7 @@ want. A newer build replaces the previous latest one.
 | Build | Version | Built | What it is |
 |---|---|---|---|
 | **September 2026** | `v0.1.8-alpha` | 2026-09-04 | The first complete Windows console. Smaller, simpler, and the longest-flown build on Windows. |
-| **November 2026 (latest)** | `v0.2.3-2026.11.12` | 2026-11-12 | Everything added since September: SDR receive audio (WDSP noise blankers and noise reduction), FreeDV RADE digital voice, Copy Assist (speech to text), the contest deck with practice mode, the RTTY modem, the CW deck, logbook editing, the tuner box, the GPU panadapter, keyboard PTT. Also Ham Radio Deluxe Logbook sync (both directions), an ADIF import that no longer duplicates phone contacts, LoTW confirmations that fill in after an import, working radio and wattmeter Test buttons in Station setup, and a radio COM port that is briefly busy at startup is waited for instead of leaving the console without its radio. |
+| **December 2026 (latest)** | `v0.2.4-2026.12.15` | 2026-12-15 | Everything in the November build, plus: the contest deck now does RTTY (WAE DX RTTY with QTCs, send and receive), mixed-mode contests that follow the rig, a CQ WW zone table and dark contest dialogs, a selectable 24/36/48/64-channel CW skimmer, the Orion sub receiver (MAIN\|SUB controls), a FILTER sidebar with per-mode width presets, the 0-beat tune bar, a weather line in the clock block, and Club Log / online-log sync buttons. |
 
 From `v0.2.0` on, the version number carries the build date
 (`v<version>-<yyyy>.<mm>.<dd>`).

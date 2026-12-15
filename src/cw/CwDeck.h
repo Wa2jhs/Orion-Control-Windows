@@ -5,6 +5,7 @@
 #include <QString>
 #include <QWidget>
 #include <functional>
+#include "ui/TuningBar.h"
 
 class QDialog;
 class QHBoxLayout;
@@ -65,6 +66,7 @@ public slots:
     void appendRead(const QString& text);   // decoded CW
     void setRxWpm(int wpm);
     void setRxPitch(double hz);
+    void setTuning(const ttc::TuningModel::Reading& r);   // the 0-beat bar
     // The radio's CW settings from the CAT poll (the CW window gets the
     // same report; its sliders are blocked while they follow, so the
     // deck's mirrors need their own copy).
@@ -158,6 +160,7 @@ private:
     QLabel* status_ = nullptr;
     int rxWpm_ = 0;
     double rxPitch_ = -1.0;
+    ttc::TuningBar* tuneBar_ = nullptr;
     QString typeLine_;                   // the line being typed (live/word)
     int typeSent_ = 0;                   // chars of it already keyed (word)
     QList<QShortcut*> shortcuts_;

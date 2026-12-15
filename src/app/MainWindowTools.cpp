@@ -30,6 +30,8 @@
 #include "contest/ContestDeck.h"
 #include "cw/CwDeck.h"
 #include "rtty/RttyDeck.h"
+#include "rtty/RttyEngine.h"
+#include "rtty/RttySkimmer.h"
 #include "contest/ContestWindow.h"
 #include <algorithm>
 #include <limits>
@@ -527,11 +529,60 @@ void MainWindow::toggleContestMode(bool on) {
             if (audioSrc_)
                 connect(audioSrc_, &AudioCwSource::pitchMeasured,
                         contestDeck_, &ContestDeck::setRxPitch);
+            if (tuneModel_) {
+                connect(tuneModel_, &TuningModel::readingChanged, contestDeck_,
+                        [this] { contestDeck_->setTuning(tuneModel_->reading()); });
+                contestDeck_->setTuning(tuneModel_->reading());
+            }
             connect(contestDeck_, &ContestDeck::zeroBeatRequested, this,
                     [this] { zeroBeat(); });
+            // RTTY contests: the deck keys through the console's own RTTY
+            // modem (one over per message) and reads its print. RTTY mode
+            // comes on with the first message if it is not on already.
+            ensureRtty();
+            connect(rtty_, &RttyEngine::textDecoded, contestDeck_,
+                    &ContestDeck::appendRttyRead);
+            contestDeck_->setRttyKeyer(
+                [this](const QString& text) {
+                    if (!rttyMode_) setRttyMode(true);
+                    rttySend(text, false);
+                },
+                [this] { rttyAbort(); });
             auto* feed = new QTimer(contestDeck_);
             feed->setInterval(1000);
             connect(feed, &QTimer::timeout, contestDeck_, [this] {
+                // An RTTY contest on the deck: RTTY mode comes on with it,
+                // once (the operator may still switch it off himself).
+                const bool wantRtty = contestDeck_->isVisible()
+                    && contestDeck_->contestModeCategory() == QLatin1String("RTTY");
+                if (wantRtty && !contestRttyArmed_ && !rttyMode_) {
+                    setRttyMode(true);
+                    // Start from a filter the tones are certain to be in.
+                    // The Orion recalls the sideband's STORED filter on the
+                    // mode change, and that can be anything — live-found
+                    // on the first evening: 500 Hz with the passband
+                    // tuning far over (an old NARROW), one tone cut off,
+                    // the print gibberish. Wide and centred; the operator
+                    // narrows it from there.
+                    if (rttyMode_ && !rttyNarrow_)
+                        QTimer::singleShot(700, this, [this] {
+                            if (!rttyMode_) return;
+                            radio_->setBandwidthHz(Rx::Main, 2800);
+                            radio_->setPbtHz(Rx::Main, 0);
+                            QTimer::singleShot(400, this, [this] { radio_->queryFilter(Rx::Main); });
+                        });
+                }
+                contestRttyArmed_ = wantRtty;
+                // Contest tuning while the RTTY contest is up: the reader
+                // holds on the station under the dial; running, transmit
+                // stays on the dial's tones whatever a caller's offset.
+                if (rtty_) {
+                    if (rtty_->contestTuning() != wantRtty) {
+                        rtty_->setContestTuning(wantRtty);
+                        rttyRefreshTones();
+                    }
+                    rtty_->setTxFollowsAfc(!(wantRtty && contestDeck_->running()));
+                }
                 if (!contestDeck_->isVisible()) return;
                 contestDeck_->setRig(qint64(centerHz_),
                                      adifModeText(rigMode_));
@@ -605,6 +656,12 @@ void MainWindow::toggleContestMode(bool on) {
         pan_->setDisplaySettings(ds);
         contestRx_ = false;
         applyCwRxRouting();
+        contestRttyArmed_ = false;
+        if (rtty_) {
+            rtty_->setContestTuning(false);
+            rtty_->setTxFollowsAfc(true);
+            rttyRefreshTones();
+        }
     }
     if (pushSpots_) pushSpots_();      // recolor the labels immediately
 }
@@ -927,6 +984,12 @@ void MainWindow::openSpotTable() {
         spotTable_ = new SpotTableWindow(&logbook_, &rotor_,
                                          toolWinParent(this));
         adoptToolWindow(spotTable_);
+        spotTable_->setCty(&cty_);
+        connect(spotTable_, &SpotTableWindow::qrzRequested, this,
+                [this](const QString& call) { if (qrz_) qrz_->lookup(call); });
+        if (qrz_)
+            connect(qrz_, &QrzLookup::result, spotTable_,
+                    &SpotTableWindow::showQrz);
         // Double-click = the band-map spot click, plus the QSY the band map
         // can't do (a table row may live on another band entirely).
         connect(spotTable_, &SpotTableWindow::spotActivated, this,
@@ -1004,6 +1067,33 @@ void MainWindow::sendCqrLookup(const QString& call, const QString& park,
 // button so the contest window can key through the console while the
 // CW window stays closed. The external-logger era silently no-op'd
 // every F-key whenever this window wasn't up; that trap ends here.
+// The 0-beat bar (AetherSDR #1494): reads the SignaLink's audio through the
+// capture's own tune tap, judges the tone against cw/pitchHz inside the
+// radio's filter. Visual only; hidden outside CW or with the capture off.
+void MainWindow::ensureTuneModel() {
+    if (tuneModel_ || !audioSrc_) return;
+    tuneModel_ = new TuningModel(this);
+    audioSrc_->setTuneTap(
+        [this](const float* s, int n) { tuneModel_->feed(s, n); });
+    if (cwWin_)
+        connect(tuneModel_, &TuningModel::readingChanged, cwWin_,
+                [this] { cwWin_->setTuning(tuneModel_->reading()); });
+    auto* ctx = new QTimer(tuneModel_);
+    ctx->setInterval(500);
+    connect(ctx, &QTimer::timeout, tuneModel_, [this] {
+        const bool cw = (rigMode_ == Mode::CWU || rigMode_ == Mode::CWL)
+                        && audioSrc_ && audioSrc_->running();
+        const bool rt = rttyMode_ && rtty_ && audioSrc_ && audioSrc_->running();
+        tuneModel_->setRtty(rt, rtty_ ? rtty_->markHz() : 0,
+                            rtty_ ? rtty_->settings().shiftHz : 0,
+                            rtty_ && rtty_->sidebandUsb());
+        tuneModel_->setCw(cw, QSettings().value("cw/pitchHz", 550).toInt(),
+                          rigBwHz_, rigMode_ == Mode::CWL ? -1 : 1);
+        tuneModel_->setTransmitting(radioTx_);
+    });
+    ctx->start();
+}
+
 void MainWindow::ensureCwWindow() {
     if (cwWin_) return;
     cwWin_ = new CwWindow(radio_, toolWinParent(this));
@@ -1058,6 +1148,7 @@ void MainWindow::ensureCwWindow() {
         audioDec_ = new CwDecoder(48000.0, double(pitch), this);
         audioSrc_ = new AudioCwSource(audioDec_, this);
         audioSrc_->setTargetPitch(pitch);   // never notch the target
+        ensureTuneModel();
         connect(audioDec_, &CwDecoder::textDecoded,
                 cwWin_, &CwWindow::appendRx, Qt::QueuedConnection);
         connect(audioDec_, &CwDecoder::wpmEstimated,
@@ -1328,13 +1419,27 @@ void MainWindow::setupSkimUi(const QString& stationCall) {
     // even without an SDR build; it just never gets IQ.
     skim_ = new SkimmerEngine(                     // rate must match the SDR
         double(kSdrCaptureHz),
-        std::clamp(QSettings().value("skim/channels", 24).toInt(), 4, 64),
+        std::clamp(QSettings().value("skim/channels", 24).toInt(), 4,
+                   SkimmerEngine::kMaxChannels),
         this);
-    skim_->setCallValidator([this](const QString& call) {
+    const auto ctyValid = [this](const QString& call) {
         double la = 0.0, lo = 0.0;                 // decode artifacts have
         return cty_.lookup(call, la, lo);          // no country prefix
-    });
-    skim_->setKnownCalls(loadMasterScp());
+    };
+    const QSet<QString> masterScp = loadMasterScp();
+    skim_->setCallValidator(ctyValid);
+    skim_->setKnownCalls(masterScp);
+    // The RTTY skimmer (2026-11-13): its own small bank on a decimated
+    // slice of the band's RTTY window. Off unless SKIM ▾ → Skim RTTY is
+    // ticked — off, it costs one branch per IQ block.
+    rttySkim_ = new RttySkimmer(
+        double(kSdrCaptureHz),
+        std::clamp(QSettings().value("skim/rttyChannels", 16).toInt(), 4,
+                   RttySkimmer::kMaxChannels),
+        this);
+    rttySkim_->setCallValidator(ctyValid);
+    rttySkim_->setKnownCalls(masterScp);
+    rttySkim_->setMyCall(stationCall);
     // The SKIM view's fast STFT taps the IQ stream in MainWindow's
     // iqHandler; it costs one branch per block until the window opens.
     skimStft_ = new SkimStft(double(kSdrCaptureHz), this);
@@ -1344,18 +1449,48 @@ void MainWindow::setupSkimUi(const QString& stationCall) {
     skimBtn->setFocusPolicy(Qt::NoFocus);
     skimBtn->setStyleSheet(QString(kSideBtnStyle));
     skimBtn->setToolTip("CW skimmer: decode the whole CW segment at once;\n"
-                        "found callsigns appear as violet spots");
+                        "found callsigns appear as violet spots.\n"
+                        "Skim RTTY does the same for the band's RTTY window.");
     auto* skimMenu = new QMenu(skimBtn);
     styleMenu(skimMenu);
     skimEnable_ = skimMenu->addAction("Skim the CW segment");
     skimEnable_->setCheckable(true);
     skimEnable_->setChecked(QSettings().value("skim/enabled", false).toBool());
     skimEnable_->setToolTip(
-        QString("Run %1 decoder channels over the CW segment of the current "
-                "band.\nCalls are validated against the country file and "
-                "must repeat (or follow DE)\nbefore they're spotted.")
-            .arg(skim_->channelCount()));
+        "Run the decoder channels over the CW segment of the current "
+        "band.\nCalls are validated against the country file and "
+        "must repeat (or follow DE)\nbefore they're spotted.");
     skim_->setEnabled(skimEnable_->isChecked());
+    // How many CW stations it can follow at once. 24 is plenty for an
+    // ordinary evening; a contest fills it. More channels = more CPU (the
+    // bank spreads over up to 8 threads at 48/64) — the status bar's
+    // "IQ worker … CPU overloaded" warning is the judge.
+    {
+        auto* chMenu = skimMenu->addMenu("CW channels");
+        styleMenu(chMenu);
+        auto* grp = new QActionGroup(chMenu);
+        const int cur = skim_->channelCount();
+        for (const int n : {24, 36, 48, 64}) {
+            auto* a = chMenu->addAction(QString::number(n));
+            a->setCheckable(true);
+            a->setChecked(n == cur);
+            grp->addAction(a);
+            connect(a, &QAction::triggered, this, [this, n] {
+                skim_->setChannelCount(n);
+                QSettings().setValue("skim/channels", n);
+                statusBar()->showMessage(
+                    QString("CW skimmer: %1 channels").arg(n), 5000);
+            });
+        }
+    }
+    rttySkimEnable_ = skimMenu->addAction("Skim RTTY");
+    rttySkimEnable_->setCheckable(true);
+    rttySkimEnable_->setChecked(QSettings().value("skim/rtty", false).toBool());
+    rttySkimEnable_->setToolTip(
+        "Decode every RTTY station in the band's RTTY window at once\n"
+        "(45.45 baud, 170 Hz); calls appear as RTTY spots. Independent of\n"
+        "the CW skimmer and of the RTTY deck. Off by default.");
+    rttySkim_->setEnabled(rttySkimEnable_->isChecked());
     // Band map: the skimmer's finds as a frequency-sorted click-to-tune
     // list (separate window, so it can live on all session).
     auto* skimMap = skimMenu->addAction("Band map…");
@@ -1396,6 +1531,10 @@ void MainWindow::setupSkimUi(const QString& stationCall) {
     skimSrv_ = new SkimServer(this);
     skimSrv_->setSpotterCall(stationCall);
     connect(skim_, &SkimmerEngine::spotFound, skimSrv_, &SkimServer::announce);
+    connect(rttySkim_, &RttySkimmer::spotFound, skimSrv_,
+            [this](const QString& call, qint64 hz, bool) {
+                skimSrv_->announceRtty(call, hz);
+            });
     auto* skimTelnet = skimMenu->addAction(
 #ifdef Q_OS_WIN
         QString("Telnet feed on localhost:%1 (for HRD / N1MM)")
@@ -1422,7 +1561,9 @@ void MainWindow::setupSkimUi(const QString& stationCall) {
     skimMenu->addSeparator();
     skimMenu->addAction(skimStatAct);
     skimBtn->setMenu(skimMenu);
-    lightWhile(skimBtn, skimMenu, [this] { return skimEnable_->isChecked(); });
+    lightWhile(skimBtn, skimMenu, [this] {
+        return skimEnable_->isChecked() || rttySkimEnable_->isChecked();
+    });
     topLay2_->addSpacing(8);
     topLay2_->addWidget(skimBtn);
     const auto refreshSkim = [this, skimMenu] {
@@ -1461,10 +1602,25 @@ void MainWindow::setupSkimUi(const QString& stationCall) {
             }
             h += line + "\n\n";
         }
-        h += "<span style='color:#8fa3b8;'>  kHz      WPM CALL     "
-             "DECODE</span>\n";
-        for (const auto& c : skim_->channelInfo()) {
-            if (!c.active) { h += "<span style='color:#4a5a6e;'>  —</span>\n"; continue; }
+        // Busy channels first, 24 rows whatever the bank's size (a
+        // 64-row menu would run off the screen; the Band map shows all).
+        const auto info = skim_->channelInfo();
+        int busy = 0;
+        for (const auto& c : info) if (c.active) ++busy;
+        h += QString("<span style='color:#8fa3b8;'>  kHz      WPM CALL     "
+                     "DECODE        %1 of %2 busy</span>\n")
+                 .arg(busy).arg(info.size());
+        constexpr int kRows = 24;
+        int rows = 0;
+        for (const auto& c : info) {
+            if (!c.active) continue;
+            if (rows == kRows - 1 && busy > kRows) {
+                h += QString("<span style='color:#8fa3b8;'>  … %1 more — "
+                             "Band map shows all</span>\n").arg(busy - rows);
+                ++rows;
+                break;
+            }
+            ++rows;
             h += QString("  %1 %2 %3 %4\n")
                      .arg(c.hz / 1000.0, -8, 'f', 1)
                      .arg(c.wpm > 0 ? QString::number(c.wpm) : QString("--"), 3)
@@ -1475,6 +1631,58 @@ void MainWindow::setupSkimUi(const QString& stationCall) {
                                     .arg(c.call.leftJustified(8)),
                           -8)
                      .arg(c.text.toHtmlEscaped());
+        }
+        for (; rows < kRows; ++rows)
+            h += "<span style='color:#4a5a6e;'>  —</span>\n";
+        // The RTTY skimmer's own block, only while it is switched on.
+        if (rttySkim_->enabled()) {
+            const auto r = rttySkim_->reach();
+            QString line;
+            if (r.segHi == 0)
+                line = "<span style='color:#c87a7a;'>RTTY — no RTTY window "
+                       "on this band</span>";
+            else {
+                const QString win = QString("RTTY %1-%2")
+                        .arg(r.segLo / 1000.0, 0, 'f', 1)
+                        .arg(r.segHi / 1000.0, 0, 'f', 1);
+                if (r.gotHi == 0)
+                    line = QString("<span style='color:#c87a7a;'>%1 — out of "
+                                   "the capture from this dial</span>").arg(win);
+                else if (r.gotLo > r.segLo || r.gotHi < r.segHi)
+                    line = QString("<span style='color:#d8b45a;'>%1 — reaching "
+                                   "%2-%3</span>")
+                               .arg(win).arg(r.gotLo / 1000.0, 0, 'f', 1)
+                               .arg(r.gotHi / 1000.0, 0, 'f', 1);
+                else
+                    line = QString("<span style='color:#7fc98f;'>%1 — all of it "
+                                   "in the capture</span>").arg(win);
+            }
+            h += "\n" + line + "\n";
+            constexpr int kRttyRows = 8;
+            const auto rinfo = rttySkim_->channelInfo();
+            int rbusy = 0, rrows = 0;
+            for (const auto& c : rinfo) if (c.active) ++rbusy;
+            for (const auto& c : rinfo) {
+                if (!c.active) continue;
+                if (rrows == kRttyRows - 1 && rbusy > kRttyRows) {
+                    h += QString("<span style='color:#8fa3b8;'>  … %1 more"
+                                 "</span>\n").arg(rbusy - rrows);
+                    ++rrows;
+                    break;
+                }
+                ++rrows;
+                h += QString("  %1     %2 %3\n")
+                         .arg(c.hz / 1000.0, -8, 'f', 1)
+                         .arg(c.call.isEmpty()
+                                  ? QString("<span style='color:#4a5a6e;'>?"
+                                            "       </span>")
+                                  : QString("<span style='color:#f07878;'>%1</span>")
+                                        .arg(c.call.leftJustified(8)),
+                              -8)
+                         .arg(c.text.toHtmlEscaped());
+            }
+            for (; rrows < kRttyRows; ++rrows)
+                h += "<span style='color:#4a5a6e;'>  —</span>\n";
         }
         h += "</pre>";
         skimStatus_->setText(h);
@@ -1496,6 +1704,26 @@ void MainWindow::setupSkimUi(const QString& stationCall) {
         refreshSkim();
     });
     skimTick->start();
+    // The RTTY skimmer keeps its own, faster clock: its slice is mixed
+    // against the SDR's LO, so it has to hear about a dial move promptly.
+    auto* rttySkimTick = new QTimer(this);
+    rttySkimTick->setInterval(1000);
+    connect(rttySkimTick, &QTimer::timeout, this, [this] {
+#ifdef HAVE_SDRPLAY
+        if (rttySkim_->enabled())
+            rttySkim_->update(qint64(centerHz_), loOffHz_, sdrSpanHz_);
+#endif
+    });
+    rttySkimTick->start();
+    connect(rttySkim_, &RttySkimmer::spotFound, this,
+            [this](const QString& call, qint64 hz, bool toMe) {
+                statusBar()->showMessage(
+                    QString(toMe ? "RTTY SKIM: %1 is calling you on %2 kHz"
+                                 : "RTTY SKIM: %1 on %2 kHz")
+                        .arg(call)
+                        .arg(hz / 1000.0, 0, 'f', 1),
+                    8000);
+            });
     connect(skim_, &SkimmerEngine::spotFound, this,
             [this](const QString& call, qint64 hz, int wpm) {
                 statusBar()->showMessage(
@@ -1628,6 +1856,11 @@ void MainWindow::toggleCwDeck(bool on) {
             if (audioSrc_)
                 connect(audioSrc_, &AudioCwSource::pitchMeasured,
                         cwDeck_, &CwDeck::setRxPitch);
+            if (tuneModel_) {
+                connect(tuneModel_, &TuningModel::readingChanged, cwDeck_,
+                        [this] { cwDeck_->setTuning(tuneModel_->reading()); });
+                cwDeck_->setTuning(tuneModel_->reading());
+            }
             wireRigCwDeck();
             auto* feed = new QTimer(cwDeck_);
             feed->setInterval(1000);

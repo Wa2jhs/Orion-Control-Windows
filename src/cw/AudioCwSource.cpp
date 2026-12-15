@@ -388,10 +388,11 @@ void AudioCwSource::processPcm(const QByteArray& pcm) {
             measurePitch();
         }
     }
-    if (rawTap_) {
+    if (rawTap_ || tuneTap_) {
         rawBuf_.resize(size_t(n));
         for (int i = 0; i < n; ++i) rawBuf_[size_t(i)] = s[i] * kNorm;
-        rawTap_(rawBuf_.data(), n);
+        if (rawTap_) rawTap_(rawBuf_.data(), n);
+        if (tuneTap_) tuneTap_(rawBuf_.data(), n);
     }
     if (!sink_) return;
     if (!nrOn_) {

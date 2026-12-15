@@ -176,6 +176,30 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     auto* agcCol = new QVBoxLayout(agcBox);
     agcCol->setContentsMargins(0, 4, 0, 0);
     agcCol->setSpacing(4);
+    // MAIN | SUB: which receiver the AGC .. auto-notch controls talk to.
+    // PBT stays the main's (the radio's filter tracking slaves the sub).
+    // (The sub has its own AGC, gain, preamp, NR/NB/auto-notch — live-probed
+    // 2026-12-05; hardware NB and the notch marker stay on the main.)
+    rxRow_ = new QWidget;
+    auto* rxLay = new QHBoxLayout(rxRow_);
+    rxLay->setContentsMargins(0, 0, 0, 0);
+    rxLay->setSpacing(3);
+    rxMainBtn_ = makeButton("MAIN");
+    rxSubBtn_  = makeButton("SUB");
+    rxMainBtn_->setChecked(true);
+    rxMainBtn_->setToolTip("AGC, gain, preamp, NR/NB/auto notch drive the main receiver");
+    rxSubBtn_->setToolTip("... or the sub receiver (VFO B)");
+    rxLay->addWidget(rxMainBtn_);
+    rxLay->addWidget(rxSubBtn_);
+    auto* rxGroup = new QButtonGroup(this);
+    rxGroup->setExclusive(true);
+    rxGroup->addButton(rxMainBtn_, 0);
+    rxGroup->addButton(rxSubBtn_, 1);
+    connect(rxGroup, &QButtonGroup::idClicked, this, [this](int id) {
+        showRxTarget(id == 1);
+        emit rxTargetChanged(id == 1);
+    });
+    agcCol->addWidget(rxRow_);
     auto* agcRow = new QHBoxLayout;
     agcRow->setSpacing(3);
     agcGroup_ = new QButtonGroup(this);
@@ -288,6 +312,7 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     // does the same by mouse), plus the quick re-center: "PBT 0" snaps back to
     // the detent (bandwidth kept). Also on double-click of a passband edge.
     auto* pbtBox = makeGroup("PBT");
+    pbtBox_ = pbtBox;
     auto* pbtCol = new QVBoxLayout(pbtBox);
     pbtCol->setContentsMargins(0, 4, 0, 0);
     pbtCol->setSpacing(4);
@@ -396,6 +421,11 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     clockLoc_->setAlignment(Qt::AlignHCenter);
     clockLay->addWidget(clockUtc_);
     clockLay->addWidget(clockLoc_);
+    clockWx_ = new QLabel(clock_);
+    clockWx_->setStyleSheet("color: #7fb8ff; font-size: 12px; font-weight: bold;");
+    clockWx_->setAlignment(Qt::AlignHCenter);
+    clockWx_->hide();                       // until a reading arrives
+    clockLay->addWidget(clockWx_);
     lay->addWidget(clock_);
 }
 
@@ -407,6 +437,13 @@ void ControlPanel::showClock(const QString& utc, const QString& local) {
 void ControlPanel::setClockVisible(bool on) {
     clockUtc_->setVisible(on);
     clockLoc_->setVisible(on);
+    clockWx_->setVisible(on && !clockWx_->text().isEmpty());
+}
+
+void ControlPanel::setWeather(const QString& text, const QString& tip) {
+    clockWx_->setText(text);
+    clockWx_->setToolTip(tip);
+    clockWx_->setVisible(!text.isEmpty() && clockLoc_->isVisible());
 }
 
 QWidget* ControlPanel::makeDspRow(const QString& name, QSlider*& slider, QLabel*& value) {
@@ -454,6 +491,31 @@ void ControlPanel::showMode(Mode m) {
             if (auto* b = modeGroup_->button(i)) b->setChecked(true);
             return;
         }
+}
+
+void ControlPanel::showRxTarget(bool sub) {
+    subTarget_ = sub;
+    {
+        QSignalBlocker b1(rxMainBtn_), b2(rxSubBtn_);
+        rxMainBtn_->setChecked(!sub);
+        rxSubBtn_->setChecked(sub);
+    }
+    // Hardware NB answers as the main's on the sub, and the notch / SAF
+    // marker lives on the main's passband: grey them while SUB is selected.
+    // PBT too: it always drives the main (filters are the radio's tracking).
+    if (pbtBox_) {
+        pbtBox_->setEnabled(!sub);
+        pbtBox_->setToolTip(sub ? QStringLiteral("Main receiver only") : QString());
+    }
+    const bool on = !sub && !reduced_;
+    for (QWidget* w : {static_cast<QWidget*>(hwNbBtn_), static_cast<QWidget*>(notchBtn_),
+                       static_cast<QWidget*>(safBtn_), static_cast<QWidget*>(notchVal_)}) {
+        if (!w) continue;
+        w->setEnabled(on);
+        w->setToolTip(sub ? QStringLiteral("Main receiver only")
+                          : reduced_ ? QStringLiteral("Not available on this radio")
+                                     : QString());
+    }
 }
 
 void ControlPanel::showAgc(char agc) {
@@ -579,11 +641,13 @@ void ControlPanel::showPbt(int pbtHz) {
 }
 
 void ControlPanel::setReducedCatSet(bool reduced) {
+    reduced_ = reduced;
+    if (rxRow_) rxRow_->setVisible(!reduced);       // the Omni has no sub RX
     const bool on = !reduced;
     const QString tip = on ? QString()
                            : QStringLiteral("Not available on this radio");
     const std::initializer_list<QWidget*> ws = {
-        hwNbBtn_, notchBtn_, safBtn_, notchVal_, preBtn_,
+        preBtn_,
         agcThr_, agcThrVal_, agcHang_, agcHangVal_, agcDecay_, agcDecayVal_,
         agcGroup_ ? agcGroup_->button(3) : nullptr,   // 'P' — no programmable AGC
     };
@@ -592,6 +656,7 @@ void ControlPanel::setReducedCatSet(bool reduced) {
         w->setEnabled(on);
         if (!on) w->setToolTip(tip);
     }
+    showRxTarget(subTarget_ && !reduced);           // hw NB / notch: main-only too
     // DIG is the Orion/SignaLink line-in swap (drives the C1 gain group).
     // On the Omni VII it's a trap on BOTH transports: RADIO-mode serial
     // ignores the C1 commands entirely, and in remote it parks the mic gain

@@ -32,8 +32,10 @@ struct Qso;
 //   eqsl    GET  eQSL.cc/qslcard/importADIF.cfm (creds as URL params)
 //   qrz     POST logbook.qrz.com/api  KEY/ACTION=INSERT/ADIF
 //           (POTA/SIG fields stripped — the API rejects them)
-//   club    POST clublog.org/realtime.php (needs an APPLICATION api key —
-//           ClubLog issues these per program on request; blank = disabled)
+//   club    NOT automatic: ClubLog's upload APIs need an application key
+//           they would not issue. writeClubLogAdif() writes the unsent
+//           QSOs to ~/clublog-upload.adi for the operator to upload on
+//           their site, then markSent() records it.
 //   hrdlog  POST hrdlog.net/NewEntry.aspx  Callsign/Code/App/ADIFData
 // Logger mirrors (no bookkeeping, fire-and-forget like GridTracker's):
 //   hrd     TCP "ver\rdb add {F=\"v\" ...}\rexit\r"  (HRD Logbook :7826)
@@ -52,6 +54,15 @@ public:
     void repushQso(qint64 id);
     void sweepSoon(int delayMs = 3000);
     void retryFailedNow() { sweep(); } // the Online Logs window's button
+    // The per-service Sync button (eqsl | qrz | hrdlog): send everything
+    // that service has not acknowledged, in batches, until none is left
+    // or one fails. Returns what was pending when it started.
+    int syncService(const QString& svc);
+    int pendingCount(const QString& svc) const;
+    // Club Log by hand: every QSO not yet sent there, as an ADIF file
+    // (path returned, empty if none or unwritable; ids filled in).
+    QString writeClubLogAdif(QList<qint64>* ids);
+    int markSent(const QString& svc, const QList<qint64>& ids);
 
     // cqrlog's "auto down": pull LoTW's QSL report (since the stored
     // watermark) and mark matching QSOs confirmed. Runs by itself a
@@ -78,8 +89,9 @@ signals:
     void trafficLine(const QString& line);   // preformatted, for the print
 
 private:
-    void sweep();                      // retry everything pending
-    void pushHttp(const Qso& q, const QString& svc, bool replace = false);
+    void sweep(const QString& only = QString());   // retry what is pending
+    void pushHttp(const Qso& q, const QString& svc, bool replace = false,
+                  bool fromSweep = false);
     void runTqslBatch();
     void mirrorToLoggers(const Qso& q, bool hrd = true);
     QString adifFor(const Qso& q, const QString& svc) const;
@@ -88,6 +100,14 @@ private:
     QNetworkAccessManager* net_;
     QStringList traffic_;
     bool tqslRunning_ = false;
+    // A sweep sends 10 per service; when a batch was full and every reply
+    // came back OK it goes again (a 108-QSO contest merge used to stop
+    // after 10). Any failure ends it — failures wait for Retry.
+    int sweepInFlight_ = 0;
+    int sweepSent_ = 0;
+    bool sweepFull_ = false;
+    bool sweepFailed_ = false;
+    QString sweepOnly_;                // one service, or empty = all
 };
 
 } // namespace ttc

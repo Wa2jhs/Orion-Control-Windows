@@ -318,7 +318,15 @@ CwWindow::CwWindow(RadioController* radio, QWidget* parent)
     // report: "a bounce related to the Hz readout").
     rxWpm_->setMinimumWidth(
         rxWpm_->fontMetrics().horizontalAdvance("88 WPM · 8888 Hz") + 12);
-    g->addWidget(rxWpm_, 4, 1);
+    {   // the 0-beat bar rides left of the readout
+        auto* box = new QHBoxLayout;
+        box->setContentsMargins(0, 0, 0, 0);
+        box->setSpacing(6);
+        tuneBar_ = new ttc::TuningBar(this);
+        box->addWidget(tuneBar_);
+        box->addWidget(rxWpm_, 1);
+        g->addLayout(box, 4, 1);
+    }
     radioSrc_ = new QCheckBox("RADIO src", this);
     radioSrc_->setChecked(QSettings().value("cw/rxRadio", false).toBool());
     radioSrc_->setToolTip(
@@ -754,6 +762,10 @@ void CwWindow::setRxWpm(int wpm) {
     updateRxInfo();
 }
 
+void CwWindow::setTuning(const ttc::TuningModel::Reading& r) {
+    if (tuneBar_) tuneBar_->setReading(r);
+}
+
 void CwWindow::setRxPitch(double hz) {
     rxPitchVal_ = hz;
     updateRxInfo();
@@ -893,7 +905,10 @@ void CwWindow::keyExternal(const QString& text) {
     if (t.isEmpty()) return;
     emit txImminent();
     openKeyer();                 // contest window may key before we show
-    sendDaemonText(t);
+    // Trailing spaces are kept (at most two): the word gap before whatever
+    // is keyed next (QTC lines are separate messages).
+    const int gap = text.endsWith("  ") ? 2 : text.endsWith(' ') ? 1 : 0;
+    sendDaemonText(t + QString(gap, ' '));
 }
 
 void CwWindow::stopKeying() { keyer_->stop(); }

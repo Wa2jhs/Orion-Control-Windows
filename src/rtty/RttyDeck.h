@@ -5,6 +5,7 @@
 #include <QString>
 #include <QWidget>
 #include <functional>
+#include "ui/TuningBar.h"
 
 class QComboBox;
 class QDialog;
@@ -50,6 +51,7 @@ public:
              RotorLink* rotor, QrzLookup* qrz, QWidget* parent = nullptr);
 
     void setContext(QsoContext* ctx);
+    void setTuning(const ttc::TuningModel::Reading& r) { if (tuneBar_) tuneBar_->setReading(r); }
     void setRig(qint64 hz, const QString& adifMode);
     void prefillCall(const QString& call, qint64 hz = 0);
     void showTx(bool on);                   // PTT state from the main window
@@ -124,6 +126,7 @@ private:
     QPlainTextEdit* read_ = nullptr;
     QPlainTextEdit* type_ = nullptr;
     RttyTuneWidget* tune_ = nullptr;
+    ttc::TuningBar* tuneBar_ = nullptr;
     QLabel* sent_ = nullptr;
     QLineEdit* call_ = nullptr;
     QLineEdit* name_ = nullptr;

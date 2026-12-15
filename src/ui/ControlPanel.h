@@ -36,6 +36,8 @@ signals:
     void fdvToggled(bool on);             // FreeDV (RADE) pseudo-mode
     void ft8Clicked();                    // start/raise/close WSJT-X
     void rttyToggled(bool on);            // RTTY (AFSK) pseudo-mode
+    void rxTargetChanged(bool sub);       // MAIN | SUB: which receiver the
+                                          // AGC..auto-notch controls drive
     void agcSelected(char agc);           // 'F','M','S','P','O'
     void agcThresholdChanged(int uv);     // programmable-AGC threshold slider
     void agcHangChanged(int tenths);      // hang time, tenths of a second (0 = off)
@@ -64,6 +66,7 @@ public slots:
     void showFt8(bool on);                // WSJT-X running; no emit
     void showRtty(bool on);               // no emit
     void clearModeSelection();            // SAM presents as its own mode
+    void showRxTarget(bool sub);          // no emit; greys main-only controls
     void showAgc(char agc);
     void showAgcThreshold(double uv);     // radio's actual (quantized) values
     void showAgcHang(double sec);
@@ -85,7 +88,8 @@ public slots:
     // preamp aren't reachable over CAT in its RADIO mode.
     void setReducedCatSet(bool reduced);
     void showClock(const QString& utc, const QString& local);  // bottom clock
-    void setClockVisible(bool on);        // DISPLAY "Clock" checkbox
+    void setClockVisible(bool on);
+    void setWeather(const QString& text, const QString& tip);  // clock's 3rd line        // DISPLAY "Clock" checkbox
 
 private:
     QWidget* makeDspRow(const QString& name, QSlider*& slider, QLabel*& value);
@@ -94,6 +98,12 @@ private:
     QLabel*       stackLbl_   = nullptr;
     QButtonGroup* modeGroup_  = nullptr;
     QButtonGroup* agcGroup_   = nullptr;
+    QWidget*      rxRow_      = nullptr;   // MAIN | SUB toggle
+    QWidget*      pbtBox_     = nullptr;   // greyed on SUB (main-only)
+    QPushButton*  rxMainBtn_  = nullptr;
+    QPushButton*  rxSubBtn_   = nullptr;
+    bool          subTarget_  = false;
+    bool          reduced_    = false;
     QButtonGroup* attenGroup_ = nullptr;
     QSlider* rfGain_ = nullptr;   QLabel* rfGainVal_ = nullptr;
     QSlider* nr_     = nullptr;   QLabel* nrVal_     = nullptr;
@@ -123,6 +133,7 @@ private:
     QTimer* agcDecayTx_ = nullptr;
     int pendAgcThr_ = -1, pendAgcHang_ = -1, pendAgcDecay_ = -1;
     QWidget* clock_ = nullptr;
+    QLabel* clockWx_ = nullptr;
     QLabel* clockUtc_ = nullptr;   QLabel* clockLoc_ = nullptr;
     QWidget* groups_[kGroupCount] = {};
 };

@@ -4,6 +4,7 @@
 #include <QString>
 
 #include "cw/CwMacros.h"
+#include "ui/TuningBar.h"
 
 class QLineEdit;
 class QLabel;
@@ -91,6 +92,7 @@ public:
 public slots:
     void appendRx(const QString& text);  // decoded CW from the SDR reader
     void setRxWpm(int wpm);
+    void setTuning(const ttc::TuningModel::Reading& r);   // the 0-beat bar
     void setRxPitch(double hz);          // fldigi-equivalent audio pitch
 
     // The radio's own CW settings, arriving from the CAT poll. Each one
@@ -207,6 +209,7 @@ private:
     QPlainTextEdit* rx_ = nullptr;       // decoded-CW readout
     QCheckBox* rxOn_ = nullptr;
     QLabel* rxWpm_ = nullptr;
+    ttc::TuningBar* tuneBar_ = nullptr;
     int rxWpmVal_ = 0;
     double rxPitchVal_ = -1.0;
     void updateRxInfo();                 // compose "18 WPM · 547 Hz"

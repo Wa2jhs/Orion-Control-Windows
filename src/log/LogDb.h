@@ -88,6 +88,7 @@ public:
     // the catch-up sweep both pick it up.
     bool resetUploadStates(qint64 id);
     QList<Qso> pendingUploads(const QString& svc, int limit = 50) const;
+    int pendingCount(const QString& svc) const;   // unsent + failed
 
 signals:
     void changed();                        // any insert/update/delete/import

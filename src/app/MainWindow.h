@@ -35,6 +35,7 @@ class QVBoxLayout;
 #include "net/PskReporter.h"
 #include "net/PotaClient.h"
 #include "net/SolarClient.h"
+#include "net/WeatherClient.h"
 #include "app/Voacap.h"
 #include "net/RotorLink.h"
 #include "util/CtyLookup.h"
@@ -45,7 +46,9 @@ class QVBoxLayout;
 #include <QHash>
 #include <QPointer>
 #include "cw/CwWindow.h"
+#include "ui/TuningModel.h"
 namespace ttc { class CwDecoder; class SkimmerEngine; class FldigiClient;
+                class RttySkimmer;
                 class AudioCwSource;
                 class DigiWindow; class SkimServer; class SkimmerWindow;
                 class SkimStft; class SkimViewWindow; }
@@ -62,6 +65,7 @@ namespace ttc { class CwDecoder; class SkimmerEngine; class FldigiClient;
 #include "ui/ZoomBlock.h"
 #include "ui/RoutingPanel.h"
 #include "ui/AudioPanel.h"
+#include "ui/FilterBox.h"
 #include "ui/TxBar.h"
 #include "audio/ClipDeck.h"
 #include "radio/TenTecOmni7.h"
@@ -302,6 +306,7 @@ private:
     FreeDvReporter   freedv_;                      // qso.freedv.org, view-only
     Not1mmLog        not1mm_;                      // Not1MM's contest dupes (read-only)
     bool             not1mmShownActive_ = false;   // status-bar edge only
+    WeatherClient    weather_;                     // clock's weather line
     SolarClient      solarClient_;                 // NOAA space-weather poller
     // VOACAP overlay driver: recomputed on solar data, band crossings and
     // a slow timer; keyed so identical inputs never rerun the engine.
@@ -330,6 +335,7 @@ private:
     FrequencyDisplay* freqDisp_  = nullptr;   // VFO A (main RX, the panadapter dial)
     FrequencyDisplay* freqDispB_ = nullptr;   // VFO B (sub RX), display + direct set
     RoutingPanel*     routing_   = nullptr;   // VFO/antenna matrix + A/B transfers
+    FilterBox*        filterBox_ = nullptr;   // FILTER sidebar box (width presets)
     AudioPanel*       audioPanel_ = nullptr;  // output-routing popup
     // Per-VFO volume + mute, living under the frequency readouts — the
     // widgets are owned by the VFO blocks (ui/VfoBlock).
@@ -345,6 +351,18 @@ private:
     int  preMute_[2] = {50, 50};              // levels to restore on unmute
     uint64_t vfoBHz_ = 7000000;               // last known VFO B dial
     Mode     subMode_ = Mode::LSB;            // sub RX mode (rides with VFO B)
+    // MAIN | SUB toggle on the receive panel: which receiver the AGC..auto-
+    // notch controls drive, and each receiver's last-known values (-1 = not
+    // heard yet) so the toggle repaints the panel without a round trip.
+    Rx       rxTarget_ = Rx::Main;
+    struct RxCtl {
+        char   agc = 0;
+        double thr = -1, hang = -1;
+        int    decay = -1, atten = -1, gain = -1, pre = -1, nr = -1, nb = -1, an = -1;
+    };
+    RxCtl    rxCtl_[2];                       // [0] main, [1] sub
+    void     queryRxControls(Rx rx);          // the whole AGC..auto-notch set
+    void     showRxControls(Rx rx);           // repaint the panel from the cache
     int      subBwHz_ = 2500, subPbtHz_ = 0;  // sub RX filter (B's overlay width)
     char     txVfo_  = 'A';                   // from ?KV; 'B' = split active
     char     rxVfo_  = 'A';                   // main RX assignment (for B-engage)
@@ -671,6 +689,7 @@ private:
     QToolButton* rttyDeckBtn_ = nullptr;       // RTTY PNL toggle
     bool rttyMode_ = false;                    // the MODE panel's RTTY
     bool rttyTxOn_ = false, rttyHold_ = false, rttyNarrow_ = false;
+    bool contestRttyArmed_ = false;            // RTTY contest on the deck: mode switched on once
     Mode rttySb_ = Mode::LSB;
     struct RttySaved {
         Mode mode = Mode::USB;
@@ -702,11 +721,15 @@ private:
     char so2vPrevRoute_[3] = {0, 0, 0};        // routing to restore on SO2V off
     CwDecoder* audioDec_ = nullptr;            // radio-audio CW reader (lazy)
     AudioCwSource* audioSrc_ = nullptr;        // SignaLink capture for it
+    TuningModel* tuneModel_ = nullptr;         // the 0-beat bar's brain (radio audio)
+    void ensureTuneModel();
     QPushButton* cwAudioWarn_ = nullptr;           // status bar: RADIO ear on the wrong device
     bool rxWanted_ = false;                    // CW window wants decode
     bool rxRadio_ = false;                     // source: radio audio vs SDR
     SkimmerEngine* skim_ = nullptr;            // CW skimmer decoder bank
     QAction* skimEnable_ = nullptr;            // SKIM menu on/off toggle
+    RttySkimmer* rttySkim_ = nullptr;          // RTTY skimmer bank (off by default)
+    QAction* rttySkimEnable_ = nullptr;        // SKIM menu: Skim RTTY
     void     applySkimGate();                  // decoders follow the SKIM toggle
     QLabel*  skimStatus_ = nullptr;            // live channel readout (menu)
     SkimServer* skimSrv_ = nullptr;            // local RBN telnet (:7300)

@@ -478,6 +478,17 @@ QList<Qso> LogDb::pendingUploads(const QString& svc, int limit) const {
     return out;
 }
 
+int LogDb::pendingCount(const QString& svc) const {
+    const QString col = upColumn(svc);
+    if (!isOpen() || col.isEmpty()) return 0;
+    QSqlQuery q(QSqlDatabase::database(conn_));
+    if (q.exec(QString("SELECT COUNT(*) FROM qso WHERE %1='' OR %1='E'")
+                   .arg(col))
+        && q.next())
+        return q.value(0).toInt();
+    return 0;
+}
+
 QList<LogDb::WorkedRow> LogDb::workedRows() const {
     QList<WorkedRow> out;
     if (!isOpen()) return out;

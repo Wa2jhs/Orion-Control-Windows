@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QWidget>
 #include <functional>
+#include "ui/TuningBar.h"
 
 #include "contest/ContestDb.h"
 #include "contest/ContestEngine.h"
@@ -60,6 +61,12 @@ public:
     // the ESM beats stay honest.
     void setVoiceKeyer(std::function<bool(int)> play,
                        std::function<void()> stop);
+    // RTTY contests (2026-11-13): every keyed message goes out as ONE
+    // RTTY over through the console's own modem (the main window's
+    // rttySend: PTT up, the text, the queue drains, PTT down) instead of
+    // the CW keyer; stop = Esc. The deck still owns nothing.
+    void setRttyKeyer(std::function<void(const QString&)> send,
+                      std::function<void()> stop);
     // ↑/↓ anywhere in contest mode: keying speed (CW contests only).
     void nudgeSpeed(int delta);
     // The call frame: knob-tuned onto a spotted station, its call shows
@@ -86,8 +93,13 @@ public:
     // spots and the landing goes to the SUB line; in S&P the arrows walk
     // A as always. The main window owns the ears, the B reader and the
     // transmitter moves — the deck only says what it wants.
+    bool running() const { return runMode_; }
+    bool rttyContest() const;        // the open contest keys RTTY
     bool so2vOn() const { return so2v_; }
-    bool arrowsWalkB() const { return so2v_ && runMode_; }
+    // Never in an RTTY contest: the second receiver has no RTTY reader,
+    // so a walk on B lands nowhere useful (live-found, WAE RTTY: SO2V
+    // still lit from the CW weekend, "the arrows are not working").
+    bool arrowsWalkB() const { return so2v_ && runMode_ && !rttyContest(); }
     // A B-walk landing: the spot's call into the SUB box, classified.
     void setSubCall(const QString& call, qint64 hz);
     // Take the SUB line's call: pounce (SO2V) or hand it to A. False
@@ -103,11 +115,15 @@ public:
 
 public slots:
     void appendRead(const QString& text);   // decoded CW rides in here
+    // The RTTY modem's print, in the same pane — shown only while an RTTY
+    // contest is open (and then the CW readers' text is dropped instead).
+    void appendRttyRead(const QString& text);
     // The CW deck's readouts, in the CW READ title row (2026-11-07):
     // the reader's speed and the measured tone, green within 10 Hz of
     // the CW pitch; the 0-BEAT button beside them.
     void setRxWpm(int wpm);
     void setRxPitch(double hz);             // < 0 = no tone
+    void setTuning(const ttc::TuningModel::Reading& r);   // the 0-beat bar
     void appendSubRead(const QString& text); // VFO B's reader (SO2V strip)
     // Spot click / arrow landing / Space grab. hz anchors the call at
     // the frequency it lives on (QSY-abandon detection); 0 = the dial.
@@ -192,6 +208,8 @@ private:
     void requestQrz(const QString& call);
     QString currentBand() const;
     QString modeNow() const;         // rig mode as the contest mode
+    // CW or RTTY: Enter can send, Space is a text key. Otherwise phone.
+    bool keyedContest() const;
     QString rstPreset() const;       // "599" CW, "59" phone
     void trace(const QString& line);
     void backupNow(const QString& why);   // contest.db -> contest-backups/
@@ -229,6 +247,9 @@ private:
     QString confirmPending_;         // no-country call awaiting 2nd Enter
     bool exchAutoLock_ = false;      // operator overtyped an auto-fill
     int  expectedCqz_ = 0, expectedItuz_ = 0;  // QRZ zones for the call
+    bool callUnverified_ = false;              // mark is "?": not in master/log/history
+    QString askedCall_;                        // call we already keyed "CALL?" for
+    int  histCqz_ = 0;                         // zone he sent in a past CQ WW log
     double myLat_ = 0, myLon_ = 0;
     int hdg_ = -1;
     double hdgKm_ = -1.0;            // distance to the heading's place
@@ -265,7 +286,8 @@ private:
     QTimer* rxTimer_ = nullptr;          // the 500 ms tone presenter
     QList<double> rxPitches_;            // last ~1.2 s of measurements
     int rxWpm_ = 0;
-    double rxPitch_ = -1.0;              // what is shown
+    double rxPitch_ = -1.0;
+    ttc::TuningBar* tuneBar_ = nullptr;              // what is shown
     QWidget* scpRow_ = nullptr;
     QLabel* title_ = nullptr;
     QLabel* score_ = nullptr;
@@ -304,8 +326,19 @@ private:
     QLabel* status_ = nullptr;
     QPushButton* qtcBtn_ = nullptr;      // WAE only
     QtcDialog* qtc_ = nullptr;           // lazy
+    // Never lose a contact: a complete entry (call + his number) that is
+    // about to be wiped or replaced by another station asks first.
+    bool guardUnlogged();            // true = it logged/handled, caller stops
+    QString prevCall_;
+    bool wipeQuiet_ = false, guarding_ = false;
+    void ensureQtc();                    // build it (WAE RTTY: at the first print)
+    bool entryReady() const;             // call + his number are in the entry
     std::function<bool(int)> playVk_;    // 0-based DVR slot; false = silent
     std::function<void()> stopVoice_;
+    std::function<void(const QString&)> rttySend_;
+    std::function<void()> rttyStop_;
+    QLabel* readTitle_ = nullptr;        // "CW READ …" / "RTTY READ …"
+    QLabel* typeTitle_ = nullptr;
     QPushButton* esmBtn_ = nullptr;      // Enter-sends-message toggle
     QPushButton* pracBtn_ = nullptr;     // PRACTICE toggle (amber when on)
     PracticeEngine* practice_ = nullptr;

@@ -66,12 +66,14 @@
 #include "ui/MeterHost.h"
 #include "ui/DisplayPanel.h"
 #include "ui/SdrGainPanel.h"
+#include "contest/QtcDialog.h"
 #include "ui/SetupDialog.h"
 #include "radio/PmMeter.h"
 #include "cw/CwDecoder.h"
 #include "cw/SkimmerEngine.h"
 #include "cw/SkimServer.h"
 #include "cw/SkimStft.h"
+#include "rtty/RttySkimmer.h"
 #include "ui/SkimViewWindow.h"
 #include "net/FldigiClient.h"
 #include "net/SpotClient.h"
@@ -671,6 +673,13 @@ MainWindow::MainWindow(QWidget* parent)
         solarClient_.setEnabled(d.showSolar || d.showVoacap);
         voacapEnabled_ = d.showVoacap;
     }
+    connect(&weather_, &WeatherClient::updated, this, [this] {
+        const auto d = weather_.data();
+        panel_->setWeather(weather_.text(),
+            d.valid() ? QString("Open-Meteo · %1 · %2").arg(weather_.source(), d.when)
+                      : QString());
+    });
+    weather_.start();
     connect(&solarClient_, &SolarClient::updated, this, [this] {
         const SolarData sd = solarClient_.data();
         pan_->setSolarInfo(sd.sfi, sd.aIdx, sd.kIdx, sd.ssn, sd.xray);
@@ -1172,6 +1181,24 @@ MainWindow::MainWindow(QWidget* parent)
                 labels.push_back(l);
             }
         }
+        // The RTTY skimmer's finds ('R' too, at the mark's RF). A call
+        // the deck itself just printed is already on the map from above.
+        if (rttySkim_->enabled() && rttyOn->isChecked())
+            for (const auto& s : rttySkim_->spots()) {
+                bool dup = false;
+                for (const RttyHeard& h : rttyHeard_)
+                    if (h.call == s.call) dup = true;
+                if (dup) continue;
+                SpotLabel l{s.call, s.hz, s.atSecs, 'R', QStringLiteral("RTTY")};
+                ctyPlace(l);
+                l.status = logStatus(l);
+                l.spotter = s.toMe ? QStringLiteral("calling you")
+                                   : QStringLiteral("RTTY skimmer");
+                l.comment = QStringLiteral("RTTY");
+                l.alert = s.toMe;
+                needFill(l);
+                labels.push_back(l);
+            }
         // Our own WSJT-X decodes (CQs + calls to us), like the skimmer's
         // finds: this station's ears, independent of the cluster feeds.
         if (wsjtx_ && wsjtOn->isChecked())
@@ -1333,20 +1360,33 @@ MainWindow::MainWindow(QWidget* parent)
                 watchNotified_.clear();
                 pushSpots();
             });
-    connect(skimEnable_, &QAction::toggled, this, [this, pushSpots](bool on) {
+    // The telnet feed runs while either skimmer does.
+    const auto skimFeed = [this] {
+        const bool want = skimEnable_->isChecked() || rttySkimEnable_->isChecked();
+        if (want && !skimSrv_->active())
+            skimSrv_->start(
+                quint16(QSettings().value("skim/telnetPort", 7300).toUInt()));
+        else if (!want && skimSrv_->active())
+            skimSrv_->stop();
+    };
+    connect(skimEnable_, &QAction::toggled, this, [this, pushSpots, skimFeed](bool on) {
         QSettings().setValue("skim/enabled", on);
         applySkimGate();
-        const quint16 sp =
-            quint16(QSettings().value("skim/telnetPort", 7300).toUInt());
-        if (on) skimSrv_->start(sp);
-        else skimSrv_->stop();
+        skimFeed();
         statusBar()->showMessage(on ? "CW skimmer ON (violet spots)"
                                     : "CW skimmer off", 5000);
         pushSpots();
     });
-    if (skimEnable_->isChecked())
-        skimSrv_->start(
-            quint16(QSettings().value("skim/telnetPort", 7300).toUInt()));
+    connect(rttySkim_, &RttySkimmer::spotsChanged, this, pushSpots);
+    connect(rttySkimEnable_, &QAction::toggled, this, [this, pushSpots, skimFeed](bool on) {
+        QSettings().setValue("skim/rtty", on);
+        rttySkim_->setEnabled(on);
+        skimFeed();
+        statusBar()->showMessage(on ? "RTTY skimmer ON (RTTY spots)"
+                                    : "RTTY skimmer off", 5000);
+        pushSpots();
+    });
+    skimFeed();
     // Recolor live when the logbook loads or a bridged QSO lands in it.
     connect(&logbook_, &LogbookIndex::updated, this, pushSpots);
     // The console's own log (SQLite) is the second worked-before source —
@@ -2368,6 +2408,10 @@ MainWindow::MainWindow(QWidget* parent)
         layout_->placeSideBox("meter", "METER", "METER", meterBox_);
     }
 #endif
+    // FILTER (2026-12-15): the radio's own width presets, width only — never
+    // PBT, never remembered per mode (see ui/FilterBox.h).
+    filterBox_ = new FilterBox(this);
+    layout_->placeSideBox("filter", "FILTER", "FILTER", filterBox_);
     layout_->placeSideBox("audio", "AUDIO", "AUDIO", audioPanel_, /*tail=*/true);
     layout_->placeMain(pan_, txBar_, panel_);
     setCentralWidget(layout_->central());
@@ -2963,26 +3007,35 @@ MainWindow::MainWindow(QWidget* parent)
     // tracks the radio's true T/R state via the metering replies.
     connect(&rigctld_, &RigctldServer::pttRequested, this,
             [this](bool on) { radio_->setPtt(on); });
+    // Reports from either receiver land in its cache; the panel shows
+    // whichever one the MAIN | SUB toggle points at.
     connect(radio_, &RadioController::agcReported, this, [this](Rx rx, char a) {
-        if (rx == Rx::Main) panel_->showAgc(a);
+        rxCtl_[rx == Rx::Main ? 0 : 1].agc = a;
+        if (rx == rxTarget_) panel_->showAgc(a);
     });
     connect(radio_, &RadioController::rfGainReported, this, [this](Rx rx, int g) {
-        if (rx == Rx::Main) panel_->showRfGain(g);
+        rxCtl_[rx == Rx::Main ? 0 : 1].gain = g;
+        if (rx == rxTarget_) panel_->showRfGain(g);
     });
     connect(radio_, &RadioController::attenReported, this, [this](Rx rx, int s) {
-        if (rx == Rx::Main) panel_->showAtten(s);
+        rxCtl_[rx == Rx::Main ? 0 : 1].atten = s;
+        if (rx == rxTarget_) panel_->showAtten(s);
     });
     connect(radio_, &RadioController::preampReported, this, [this](Rx rx, bool on) {
-        if (rx == Rx::Main) panel_->showPreamp(on);
+        rxCtl_[rx == Rx::Main ? 0 : 1].pre = on;
+        if (rx == rxTarget_) panel_->showPreamp(on);
     });
     connect(radio_, &RadioController::nrReported, this, [this](Rx rx, int l) {
-        if (rx == Rx::Main) panel_->showNr(l);
+        rxCtl_[rx == Rx::Main ? 0 : 1].nr = l;
+        if (rx == rxTarget_) panel_->showNr(l);
     });
     connect(radio_, &RadioController::nbReported, this, [this](Rx rx, int l) {
-        if (rx == Rx::Main) panel_->showNb(l);
+        rxCtl_[rx == Rx::Main ? 0 : 1].nb = l;
+        if (rx == rxTarget_) panel_->showNb(l);
     });
     connect(radio_, &RadioController::autoNotchReported, this, [this](Rx rx, int l) {
-        if (rx == Rx::Main) panel_->showAutoNotch(l);
+        rxCtl_[rx == Rx::Main ? 0 : 1].an = l;
+        if (rx == rxTarget_) panel_->showAutoNotch(l);
     });
 
     // Control surface -> radio. Sets are fire-and-forget; polling confirms.
@@ -3264,50 +3317,69 @@ MainWindow::MainWindow(QWidget* parent)
     }
     if (std::getenv("TTC_TEST_XFER"))               // headless transfer exercise
         QTimer::singleShot(3000, routing_, &RoutingPanel::swapABRequested);
+    connect(panel_, &ControlPanel::rxTargetChanged, this, [this](bool sub) {
+        rxTarget_ = sub ? Rx::Sub : Rx::Main;
+        showRxControls(rxTarget_);                   // cached values now,
+        queryRxControls(rxTarget_);                  // the radio's within ~1 s
+        statusBar()->showMessage(sub ? "Receive controls -> SUB (VFO B)"
+                                     : "Receive controls -> MAIN (VFO A)");
+    });
     connect(panel_, &ControlPanel::agcSelected, this,
-            [this](char a) { radio_->setAgc(Rx::Main, a); });
+            [this](char a) { radio_->setAgc(rxTarget_, a);
+                             rxCtl_[rxTarget_ == Rx::Main ? 0 : 1].agc = a; });
     connect(panel_, &ControlPanel::agcThresholdChanged, this, [this](int uv) {
-        radio_->setAgcThreshold(Rx::Main, uv);
-        statusBar()->showMessage(QString("AGC threshold -> %1 µV").arg(uv));
+        const Rx rx = rxTarget_;
+        radio_->setAgcThreshold(rx, uv);
+        statusBar()->showMessage(QString("%1 AGC threshold -> %2 µV")
+                                     .arg(rx == Rx::Main ? "MAIN" : "SUB").arg(uv));
         // Read back shortly: the radio quantizes, show its real value.
-        QTimer::singleShot(300, this, [this] { radio_->queryAgcThreshold(Rx::Main); });
+        QTimer::singleShot(300, this, [this, rx] { radio_->queryAgcThreshold(rx); });
     });
     connect(radio_, &RadioController::agcThresholdReported, this,
             [this](Rx rx, double uv) {
-                if (rx == Rx::Main) panel_->showAgcThreshold(uv);
+                rxCtl_[rx == Rx::Main ? 0 : 1].thr = uv;
+                if (rx == rxTarget_) panel_->showAgcThreshold(uv);
             });
     connect(panel_, &ControlPanel::agcHangChanged, this, [this](int tenths) {
-        radio_->setAgcHang(Rx::Main, tenths / 10.0);
+        const Rx rx = rxTarget_;
+        radio_->setAgcHang(rx, tenths / 10.0);
         statusBar()->showMessage(tenths == 0
-                                     ? QString("AGC hang -> off")
-                                     : QString("AGC hang -> %1 s").arg(tenths / 10.0, 0, 'f', 1));
-        QTimer::singleShot(300, this, [this] { radio_->queryAgcHang(Rx::Main); });
+                                     ? QString("%1 AGC hang -> off")
+                                           .arg(rx == Rx::Main ? "MAIN" : "SUB")
+                                     : QString("%1 AGC hang -> %2 s")
+                                           .arg(rx == Rx::Main ? "MAIN" : "SUB")
+                                           .arg(tenths / 10.0, 0, 'f', 1));
+        QTimer::singleShot(300, this, [this, rx] { radio_->queryAgcHang(rx); });
     });
     connect(radio_, &RadioController::agcHangReported, this,
             [this](Rx rx, double sec) {
-                if (rx == Rx::Main) panel_->showAgcHang(sec);
+                rxCtl_[rx == Rx::Main ? 0 : 1].hang = sec;
+                if (rx == rxTarget_) panel_->showAgcHang(sec);
             });
     connect(panel_, &ControlPanel::agcDecayChanged, this, [this](int rate) {
-        radio_->setAgcDecay(Rx::Main, rate);
-        statusBar()->showMessage(QString("AGC decay -> %1").arg(rate));
-        QTimer::singleShot(300, this, [this] { radio_->queryAgcDecay(Rx::Main); });
+        const Rx rx = rxTarget_;
+        radio_->setAgcDecay(rx, rate);
+        statusBar()->showMessage(QString("%1 AGC decay -> %2")
+                                     .arg(rx == Rx::Main ? "MAIN" : "SUB").arg(rate));
+        QTimer::singleShot(300, this, [this, rx] { radio_->queryAgcDecay(rx); });
     });
     connect(radio_, &RadioController::agcDecayReported, this,
             [this](Rx rx, int rate) {
-                if (rx == Rx::Main) panel_->showAgcDecay(rate);
+                rxCtl_[rx == Rx::Main ? 0 : 1].decay = rate;
+                if (rx == rxTarget_) panel_->showAgcDecay(rate);
             });
     connect(panel_, &ControlPanel::attenSelected, this,
-            [this](int s) { radio_->setAttenuator(Rx::Main, s); });
+            [this](int s) { radio_->setAttenuator(rxTarget_, s); });
     connect(panel_, &ControlPanel::preampToggled, this,
-            [this](bool on) { radio_->setPreamp(Rx::Main, on); });
+            [this](bool on) { radio_->setPreamp(rxTarget_, on); });
     connect(panel_, &ControlPanel::rfGainChanged, this,
-            [this](int g) { radio_->setRfGain(Rx::Main, g); });
+            [this](int g) { radio_->setRfGain(rxTarget_, g); });
     connect(panel_, &ControlPanel::nrChanged, this,
-            [this](int v) { radio_->setNoiseReduction(Rx::Main, v); });
+            [this](int v) { radio_->setNoiseReduction(rxTarget_, v); });
     connect(panel_, &ControlPanel::nbChanged, this,
-            [this](int v) { radio_->setNoiseBlanker(Rx::Main, v); });
+            [this](int v) { radio_->setNoiseBlanker(rxTarget_, v); });
     connect(panel_, &ControlPanel::autoNotchChanged, this,
-            [this](int v) { radio_->setAutoNotch(Rx::Main, v); });
+            [this](int v) { radio_->setAutoNotch(rxTarget_, v); });
     connect(radio_, &RadioController::bandwidthReported, this, [this](Rx rx, int bw) {
         if (rx == Rx::Sub) {
             if (sinceSubFilterEdit_.isValid()
@@ -3433,6 +3505,33 @@ MainWindow::MainWindow(QWidget* parent)
         statusBar()->showMessage("PBT -> 0");
     };
     connect(panel_, &ControlPanel::pbtZeroRequested, this, zeroPbt);
+    connect(filterBox_, &FilterBox::pbtZeroRequested, this, zeroPbt);
+    connect(filterBox_, &FilterBox::widthRequested, this, [this](int bw) {
+        radio_->setBandwidthHz(rxTarget_, bw);
+        if (rxTarget_ == Rx::Sub) {
+            subBwHz_ = bw;                          // optimistic; poll confirms
+            sinceSubFilterEdit_.restart();
+            pushVfoB();
+        } else {
+            rigBwHz_ = bw;
+            rigctld_.cacheBandwidth(bw);
+            sinceFilterEdit_.invalidate();          // a drag's hold-off must not
+            refreshPassbandOverlay();               // swallow this repaint
+            if (bandStamp_) bandStamp_->start();
+        }
+        statusBar()->showMessage(QString("filter -> %1 Hz").arg(bw), 3000);
+    });
+    // The box mirrors the radio at 2 Hz; the modes that save and restore the
+    // width on exit (RTTY, FreeDV, SAM) own it while they are on.
+    auto* filterTick = new QTimer(this);
+    filterTick->setInterval(500);
+    connect(filterTick, &QTimer::timeout, this, [this] {
+        const bool sub = rxTarget_ == Rx::Sub;
+        filterBox_->setLocked(rttyMode_ || fdvMode_ || samActive_,
+                              rttyMode_ ? "RTTY" : fdvMode_ ? "FreeDV" : "SAM");
+        filterBox_->showState(rigMode_, sub ? subBwHz_ : rigBwHz_, sub);
+    });
+    filterTick->start();
     connect(pan_, &PanadapterWidget::pbtZeroRequested, this, zeroPbt);
     // Same detent snap for VFO B (double-click a B filter edge): the sub
     // PBT drifts just like the main's when working its filter edges.
@@ -3675,6 +3774,7 @@ MainWindow::MainWindow(QWidget* parent)
             cwDec_->processIq(iq.data(), iq.size());
             cwDecB_->processIq(iq.data(), iq.size());   // no-op unless SO2V
             skim_->processIq(iq.data(), iq.size());
+            rttySkim_->processIq(iq.data(), iq.size());
             skimStft_->processIq(iq.data(), iq.size());
         }
 #ifdef HAVE_WDSP
@@ -3767,6 +3867,7 @@ MainWindow::MainWindow(QWidget* parent)
                 startSpecPacer();
                 cwDec_->setInputRate(fRate);
                 skim_->setInputRate(fRate);
+                rttySkim_->setInputRate(fRate);
                 skimStft_->setInputRate(fRate);
 #ifdef HAVE_WDSP
                 if (sdrRx_) sdrRx_->setInputRate(fRate);
@@ -3790,6 +3891,7 @@ MainWindow::MainWindow(QWidget* parent)
                     spectrum_.addSamples(blk);
                     cwDec_->processIq(blk.data(), blk.size());
                     skim_->processIq(blk.data(), blk.size());
+                    rttySkim_->processIq(blk.data(), blk.size());
                     skimStft_->processIq(blk.data(), blk.size());
 #ifdef HAVE_WDSP
                     if (sdrRx_) sdrRx_->processIq(blk.data(), blk.size());
@@ -3903,6 +4005,13 @@ MainWindow::MainWindow(QWidget* parent)
     // TTC_CONTEST=1: flip contest mode on at startup (pairs with
     // TTC_SCREENSHOT to review the deck headless; a pre-seeded
     // contest.db + contest/currentId make it open on a real contest).
+    // TTC_QTCDEMO=1: the QTC Receive page with a sample block, no keying.
+    if (std::getenv("TTC_QTCDEMO"))
+        QTimer::singleShot(500, this, [this] {
+            auto* d = new QtcDialog(nullptr, {}, {}, this);
+            d->setAttribute(Qt::WA_DeleteOnClose);
+            d->demoReceive();
+        });
     // TTC_CWDECK=1: the CW deck up at startup (headless review).
     if (std::getenv("TTC_CWDECK"))
         QTimer::singleShot(0, this, [this] {
@@ -4015,14 +4124,7 @@ MainWindow::MainWindow(QWidget* parent)
         radio_->queryMode(Rx::Sub);                  // transfers carry the mode
         radio_->queryFilter(Rx::Sub);                // B's on-screen filter width
         radio_->queryFilter(Rx::Main);
-        radio_->queryAgc(Rx::Main);                  // sync the control sidebar
-        radio_->queryAgcThreshold(Rx::Main);
-        radio_->queryAgcHang(Rx::Main);
-        radio_->queryAgcDecay(Rx::Main);
-        radio_->queryRfGain(Rx::Main);
-        radio_->queryAttenuator(Rx::Main);
-        radio_->queryPreamp(Rx::Main);
-        radio_->queryDspLevels(Rx::Main);            // syncs NR/NB/AN/hw-NB sliders
+        queryRxControls(Rx::Main);                   // sync the control sidebar
         radio_->queryNotch(Rx::Main);                // syncs notch center/width/engage
         radio_->queryTxPower();                      // syncs the TX bar
         radio_->queryTxAudio();
@@ -4033,6 +4135,7 @@ MainWindow::MainWindow(QWidget* parent)
         // (Seen live: mic slider stuck at 0 against the radio's 51 because
         // the barrage ate the ?TM answer.)
         QTimer::singleShot(2500, this, [this] {
+            if (radio_->caps().dualReceiver) queryRxControls(Rx::Sub);   // fills the SUB cache
             radio_->queryAfVolume(Rx::Main);
             radio_->queryAfVolume(Rx::Sub);
             radio_->queryAudioRouting();
@@ -4072,13 +4175,13 @@ MainWindow::MainWindow(QWidget* parent)
                     const bool cwOpen = cwWin_ && cwWin_->isVisible();
                     if (cwOpen) radio_->queryCwPitch();
                     switch ((pollTick_ / 25) % 14) {
-                        case 0:  radio_->queryAgc(Rx::Main);
-                                 radio_->queryAgcThreshold(Rx::Main); break;
-                        case 9:  radio_->queryAgcHang(Rx::Main);
-                                 radio_->queryAgcDecay(Rx::Main);     break;
-                        case 1:  radio_->queryRfGain(Rx::Main);     break;
-                        case 2:  radio_->queryAttenuator(Rx::Main); break;
-                        case 3:  radio_->queryPreamp(Rx::Main);     break;
+                        case 0:  radio_->queryAgc(rxTarget_);
+                                 radio_->queryAgcThreshold(rxTarget_); break;
+                        case 9:  radio_->queryAgcHang(rxTarget_);
+                                 radio_->queryAgcDecay(rxTarget_);     break;
+                        case 1:  radio_->queryRfGain(rxTarget_);     break;
+                        case 2:  radio_->queryAttenuator(rxTarget_); break;
+                        case 3:  radio_->queryPreamp(rxTarget_);     break;
                         case 4:  radio_->queryTxPower();            break;
                         case 5:  radio_->queryVfoAssignment();      break;
                         case 6:  radio_->queryAntennaRouting();     // Orion ?KA
@@ -4393,6 +4496,7 @@ void MainWindow::openSetup() {
         // point is "make CW come out of a different thing", and silently
         // deferring it reads as the selector doing nothing.
         if (cwWin_) cwWin_->reloadKeyer();
+        weather_.start();                  // new ZIP / grid / units
         // (The cluster node left Setup for SPOTS ▾ → Cluster node, 2026-10-28.)
         statusBar()->showMessage(
             "setup saved — the keyer applies now; "
@@ -4530,3 +4634,32 @@ void MainWindow::setPacerInterval(double ms) {
 #endif  // HAVE_SDRPLAY
 
 } // namespace ttc
+
+// The AGC..auto-notch set of one receiver (the panel's RECEIVE controls).
+// Hardware NB and the manual notch stay main-only: the radio answers
+// ?RSNH as the main's, and the notch marker lives on the main's passband.
+void ttc::MainWindow::queryRxControls(Rx rx) {
+    radio_->queryAgc(rx);
+    radio_->queryAgcThreshold(rx);
+    radio_->queryAgcHang(rx);
+    radio_->queryAgcDecay(rx);
+    radio_->queryRfGain(rx);
+    radio_->queryAttenuator(rx);
+    radio_->queryPreamp(rx);
+    radio_->queryDspLevels(rx);                      // NR / NB / AN (+ hw NB on main)
+}
+
+// Repaint the panel from one receiver's cache (the MAIN | SUB toggle).
+void ttc::MainWindow::showRxControls(Rx rx) {
+    const RxCtl& c = rxCtl_[rx == Rx::Main ? 0 : 1];
+    if (c.agc)         panel_->showAgc(c.agc);
+    if (c.thr >= 0)    panel_->showAgcThreshold(c.thr);
+    if (c.hang >= 0)   panel_->showAgcHang(c.hang);
+    if (c.decay >= 0)  panel_->showAgcDecay(c.decay);
+    if (c.atten >= 0)  panel_->showAtten(c.atten);
+    if (c.gain >= 0)   panel_->showRfGain(c.gain);
+    if (c.pre >= 0)    panel_->showPreamp(c.pre);
+    if (c.nr >= 0)     panel_->showNr(c.nr);
+    if (c.nb >= 0)     panel_->showNb(c.nb);
+    if (c.an >= 0)     panel_->showAutoNotch(c.an);
+}
