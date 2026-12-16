@@ -145,7 +145,10 @@ static QString shipName() {
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), radio_(makeRadio(this)), rigctld_(radio_) {
-    setWindowTitle(shipName());
+    // The operator reads the version off the title bar: "V0.2.6", without
+    // the tag's build date.
+    setWindowTitle(shipName() + "  V"
+                   + QString(TTC_VERSION).section('-', 0, 0).remove(QLatin1Char('v')));
 
     pan_ = new PanadapterWidget(this);
     rose_ = new CompassRoseWidget(this);
