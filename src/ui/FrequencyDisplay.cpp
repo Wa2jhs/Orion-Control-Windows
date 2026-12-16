@@ -166,7 +166,10 @@ void FrequencyDisplay::paintEvent(QPaintEvent*) {
         p.setFont(hz ? small : big);
         p.setPen(hz ? accent_ : bigCol);            // Hz = accent (red TX/green RX)
         p.drawText(QRect(cellX(i), row.y(), cellWAt(i), row.height()),
-                   Qt::AlignHCenter | Qt::AlignBottom, QString::number(d));
+                   // An italic digit leans out of its cell; trimming it
+                   // there sliced the right edge off in wider fonts.
+                   Qt::AlignHCenter | Qt::AlignBottom | Qt::TextDontClip,
+                   QString::number(d));
     }
     // One decimal after MHz; the kHz->Hz break is the cellX space, no glyph.
     p.setFont(big);

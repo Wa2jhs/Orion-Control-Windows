@@ -260,6 +260,7 @@ add_executable(tentec-console
   src/sdr/IqRecorder.cpp        src/sdr/IqRecorder.h
   src/sdr/AutoGain.h
   resources/resources.qrc
+  resources/fonts/fonts.qrc
 )
 target_include_directories(tentec-console PRIVATE src)
 # Version for what the console reports about itself (FreeDV Reporter, PSK

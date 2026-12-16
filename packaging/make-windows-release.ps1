@@ -174,6 +174,7 @@ $lic = Join-Path $stage "licenses"
 New-Item -ItemType Directory -Path $lic | Out-Null
 Copy-Item "LICENSE" (Join-Path $lic "Orion-Control-GPL-3.txt")
 Copy-Item "NOTICE" (Join-Path $lic "Orion-Control-NOTICE.txt")
+Copy-Item "resources\fonts\LICENSE-DejaVu.txt" $lic
 Copy-Item "third_party\wdsp\LICENSE" (Join-Path $lic "WDSP-GPL-2.txt")
 Copy-Item "packaging\third-party-licenses-windows.txt" (Join-Path $lic "THIRD-PARTY.txt")
 if (Test-Path (Join-Path $RadeDir "licenses")) {

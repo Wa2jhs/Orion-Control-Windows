@@ -1,0 +1,10 @@
+<RCC>
+  <qresource prefix="/fonts">
+    <file>DejaVuSans.ttf</file>
+    <file>DejaVuSans-Bold.ttf</file>
+    <file>DejaVuSans-Oblique.ttf</file>
+    <file>DejaVuSans-BoldOblique.ttf</file>
+    <file>DejaVuSansMono.ttf</file>
+    <file>DejaVuSansMono-Bold.ttf</file>
+  </qresource>
+</RCC>

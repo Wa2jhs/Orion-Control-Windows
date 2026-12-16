@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFont>
+#include <QFontDatabase>
 #include <QIcon>
 #include <QLockFile>
 #include <QMessageBox>
@@ -122,6 +123,15 @@ int main(int argc, char** argv) {
         QSurfaceFormat::setDefaultFormat(fmt);
     }
     QApplication app(argc, argv);
+    // The console is drawn in DejaVu, which Linux has and most Windows PCs
+    // do not; the substitute's wider digits spoiled the VFO readout. Carry it.
+    Q_INIT_RESOURCE(fonts);
+    for (const char* face : {"DejaVuSans", "DejaVuSans-Bold", "DejaVuSans-Oblique",
+                             "DejaVuSans-BoldOblique", "DejaVuSansMono",
+                             "DejaVuSansMono-Bold"})
+        if (QFontDatabase::addApplicationFont(
+                QStringLiteral(":/fonts/%1.ttf").arg(QLatin1String(face))) < 0)
+            fprintf(stderr, "font %s did not load\n", face);
     QApplication::setOrganizationName("n8mus");     // QSettings (band memories etc.)
     QApplication::setApplicationName("tentec-console");
     // TTC_PROFILE=<name>: a separate settings + data set ("tentec-console-
