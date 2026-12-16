@@ -6,6 +6,8 @@
 #include <QString>
 #include <QTimer>
 
+#include <functional>
+
 class QTcpSocket;
 
 namespace ttc {
@@ -50,8 +52,12 @@ public:
     // One QSO as an HRD command-port line ("db add {...}"). Shared with
     // QslUploader's live mirror.
     static QByteArray dbAddCommand(const Qso& q);
-    // Is HRD Logbook's command port answering? (short blocking probe)
-    static bool hrdListening(int timeoutMs = 800);
+    // Sends command lines to HRD's port over one connection, each after HRD
+    // answered the one before. done(how many HRD says it added, why it
+    // stopped - empty when all went).
+    static void talk(const QList<QByteArray>& lines, QObject* owner,
+                     const QString& host, quint16 port,
+                     std::function<void(int, const QString&)> done);
 
     // A contact edited in the console: correct HRD's copy instead of
     // adding a second one. HRD's command port can only ADD (its whole db
@@ -70,15 +76,13 @@ signals:
 
 private:
     void pull();
-    void sendNext();
 
     LogDb* db_;
     const CtyLookup* cty_;
     QTimer timer_;
     bool busy_ = false;              // a read of HRD's file is in flight
     qint64 lastKey_ = 0;
-    QList<qint64> sendQueue_;
-    int sent_ = 0;
+    bool sending_ = false;
 };
 
 } // namespace ttc

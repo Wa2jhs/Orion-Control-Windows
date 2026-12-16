@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // HRD Logbook <-> console sync. Needs a COPY of an HRD Access log in
 // HRDTEST_MDB (never point it at the live file). Uses a scratch station
-// log in a temp dir; no network, nothing is sent to HRD.
+// log in a temp dir; the only network is a stand-in HRD on this PC,
+// nothing is sent to the real one.
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QEventLoop>
@@ -10,11 +11,14 @@
 #include <QDir>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTimeZone>
 #include <QUuid>
 #include <QTimer>
 
 #include <cstdio>
+#include <memory>
 
 #include "log/HrdSync.h"
 #include "log/LogDb.h"
@@ -75,10 +79,63 @@ int main(int argc, char** argv) {
     q.band = "40M"; q.mode = "FT8"; q.freqHz = 7074920;
     q.name = "say \"hi\"";
     const QByteArray cmd = HrdSync::dbAddCommand(q);
-    CHECK(cmd.startsWith("ver\rdb add {") && cmd.endsWith("}\rexit\r"),
+    CHECK(cmd.startsWith("db add {") && cmd.endsWith("}\r") && cmd.count('\r') == 1,
           "db add framing");
     CHECK(cmd.contains("FREQ=\"7074920\""), "frequency in Hz digits");
     CHECK(cmd.contains("NAME=\"say 'hi'\""), "quotes in values can't end the value");
+
+    // ---- sending, to a stand-in that behaves like HRD ------------------
+    // It hangs up on the first two connections, answers late, and takes
+    // nothing from a client that left early.
+    {
+        QTcpServer hrd;
+        CHECK(hrd.listen(QHostAddress::LocalHost), "stand-in HRD listening");
+        int connections = 0, adds = 0, refreshes = 0;
+        QObject::connect(&hrd, &QTcpServer::newConnection, &hrd, [&] {
+            QTcpSocket* c = hrd.nextPendingConnection();
+            if (++connections <= 2) { c->abort(); return; }
+            auto buf = std::make_shared<QByteArray>();
+            QObject::connect(c, &QTcpSocket::readyRead, c, [&, c, buf] {
+                *buf += c->readAll();
+                int end;
+                while ((end = buf->indexOf('\r')) >= 0) {
+                    const QByteArray line = buf->left(end);
+                    buf->remove(0, end + 1);
+                    QTimer::singleShot(50, c, [&, c, line] {
+                        if (c->state() != QAbstractSocket::ConnectedState) return;
+                        if (line.startsWith("db add {")) {
+                            ++adds;
+                            c->write("Added 9 Fields to My Logbook...\r\n[c] ");
+                        } else {
+                            if (line == "db refresh") ++refreshes;
+                            c->write("[c] ");
+                        }
+                    });
+                }
+            });
+        });
+        QSettings().setValue("up/hrd/port", hrd.serverPort());
+        HrdSync sync(&db, nullptr);
+        QList<qint64> ids;
+        for (const Qso& x : db.allQsos()) ids << x.id;
+        int sent = -1; QString why = "timeout";
+        QEventLoop loop;
+        QObject::connect(&sync, &HrdSync::pushed, &loop, [&](int n, const QString& e) {
+            sent = n; why = e; loop.quit();
+        });
+        QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+        sync.sendMissing(ids);
+        loop.exec();
+        QEventLoop settle;
+        QTimer::singleShot(300, &settle, &QEventLoop::quit);
+        settle.exec();
+        CHECK(sent == ids.size() && why.isEmpty(), "all sent (%d of %d, %s)",
+              sent, int(ids.size()), qPrintable(why));
+        CHECK(adds == ids.size(), "stand-in took every contact (%d)", adds);
+        CHECK(connections == 3, "two hang-ups redialled, then one connection (%d)", connections);
+        CHECK(refreshes == 1, "HRD told to redraw");
+        QSettings().remove("up/hrd/port");
+    }
 
     // ---- the real thing, on a copy -----------------------------------
     const QString mdb = QString::fromLocal8Bit(qgetenv("HRDTEST_MDB"));

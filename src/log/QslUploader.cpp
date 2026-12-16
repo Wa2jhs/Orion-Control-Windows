@@ -396,24 +396,13 @@ void QslUploader::mirrorToLoggers(const Qso& q, bool hrd) {
         const QString ip = cfg("hrd/ip", "127.0.0.1");
         const quint16 port =
             quint16(QSettings().value("up/hrd/port", 7826).toUInt());
-        // Same command HrdSync's catch-up sends.
-        const QByteArray cmd = HrdSync::dbAddCommand(q);
-        auto* sock = new QTcpSocket(this);
-        connect(sock, &QTcpSocket::connected, this, [sock, cmd] {
-            sock->write(cmd);
-            sock->flush();
-            sock->disconnectFromHost();
+        // Same command and same conversation as HrdSync's catch-up.
+        HrdSync::talk({HrdSync::dbAddCommand(q)}, this, ip, port,
+                      [this](int added, const QString& why) {
+            if (!added)
+                emit serviceResult("hrd", false,
+                                   "HRD Logbook did not take it: " + why);
         });
-        connect(sock, &QTcpSocket::disconnected, sock,
-                &QObject::deleteLater);
-        connect(sock, &QTcpSocket::errorOccurred, this,
-                [this, sock](QAbstractSocket::SocketError) {
-            emit serviceResult("hrd", false,
-                               "HRD Logbook not reachable: "
-                                   + sock->errorString());
-            sock->deleteLater();
-        });
-        sock->connectToHost(ip, port);
     }
 }
 

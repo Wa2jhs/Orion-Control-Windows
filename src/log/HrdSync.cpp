@@ -19,6 +19,7 @@
 #include <QUuid>
 
 #include <cstdlib>
+#include <memory>
 
 #include "log/Adif.h"
 #include "log/LogDb.h"
@@ -165,6 +166,23 @@ QString hrdHost() {
     return QSettings().value("up/hrd/ip", "127.0.0.1").toString();
 }
 
+
+// The band a frequency is in, "" outside the ham bands. A log can carry a
+// wrong band label; the frequency does not lie.
+QString bandOfHz(qint64 hz) {
+    static const struct { qint64 lo, hi; const char* name; } bands[] = {
+        {1800000, 2000000, "160M"}, {3500000, 4000000, "80M"},
+        {5250000, 5450000, "60M"},  {7000000, 7300000, "40M"},
+        {10100000, 10150000, "30M"}, {14000000, 14350000, "20M"},
+        {18068000, 18168000, "17M"}, {21000000, 21450000, "15M"},
+        {24890000, 24990000, "12M"}, {28000000, 29700000, "10M"},
+        {50000000, 54000000, "6M"},  {144000000, 148000000, "2M"},
+        {420000000, 450000000, "70CM"}};
+    for (const auto& b : bands)
+        if (hz >= b.lo && hz <= b.hi) return QLatin1String(b.name);
+    return {};
+}
+
 } // namespace
 
 HrdSync::HrdSync(LogDb* db, const CtyLookup* cty, QObject* parent)
@@ -256,10 +274,11 @@ void HrdSync::checkMissing() {
             for (const Qso& q : mine) {
                 const qint64 secs = q.tsUtc.toUTC().toSecsSinceEpoch();
                 bool found = false;
-                for (const qint64 h :
-                     have.value(q.call.trimmed().toUpper() + '|'
-                                + q.band.trimmed().toUpper()))
-                    if (std::llabs(h - secs) <= 600) { found = true; break; }
+                const QString call = q.call.trimmed().toUpper() + '|';
+                for (const QString& band : {q.band.trimmed().toUpper(),
+                                            bandOfHz(q.freqHz)})
+                    for (const qint64 h : have.value(call + band))
+                        if (std::llabs(h - secs) <= 600) found = true;
                 if (!found) missing << q.id;
             }
         }
@@ -281,42 +300,133 @@ QByteArray HrdSync::dbAddCommand(const Qso& q) {
     // HRD wants the frequency in Hz digits, no decimal point.
     if (r.contains("FREQ"))
         r["FREQ"] = QString::number(q.freqHz);
-    QString cmd = "ver\rdb add {";
+    const QString band = bandOfHz(q.freqHz);
+    if (!band.isEmpty()) r["BAND"] = band;
+    QString cmd = "db add {";
     for (auto it = r.constBegin(); it != r.constEnd(); ++it) {
         QString v = it.value();
         v.replace('"', '\'');            // a quote would end the value early
+        v.replace('\r', ' ').replace('\n', ' ');   // one command, one line
         cmd += it.key() + "=\"" + v + "\" ";
     }
-    cmd += "}\rexit\r";
+    cmd += "}\r";
     return cmd.toUtf8();
 }
 
-bool HrdSync::hrdListening(int timeoutMs) {
-    QTcpSocket s;
-    s.connectToHost(hrdHost(), hrdPort());
-    const bool ok = s.waitForConnected(timeoutMs);
-    if (ok) {
-        s.write("exit\r");
-        s.flush();
-        s.disconnectFromHost();
+namespace {
+
+// HRD hangs up on a client that leaves before its answer, and often on a
+// new connection that follows another closely (both found on the air). So
+// every command waits for HRD's "[c]", several commands share one
+// connection, and a hang-up before any answer is redialled.
+
+// One command, blocking (the edit path: one contact at a time). True when
+// HRD answered it; for "db add", only when it says it added it.
+bool sendHrdLine(const QByteArray& line) {
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        QTcpSocket s;
+        s.connectToHost(hrdHost(), hrdPort());
+        if (!s.waitForConnected(800)) return false;          // not open
+        s.write(line);
+        s.waitForBytesWritten(800);
+        QByteArray reply;
+        while (!reply.contains("[c]") && s.waitForReadyRead(5000))
+            reply += s.readAll();
+        reply += s.readAll();
+        if (reply.contains("[c]"))
+            return !line.startsWith("db add") || reply.contains("Added");
+        if (!reply.isEmpty() || s.state() == QAbstractSocket::ConnectedState)
+            return false;                  // answered badly, or never did
+        QThread::msleep(300);
     }
-    return ok;
+    return false;
 }
 
-namespace {
-// Send one or more lines to HRD's command port and hang up (blocking,
-// short — the edit path is one contact at a time).
-bool sendHrdLines(const QByteArray& lines) {
-    QTcpSocket s;
-    s.connectToHost(hrdHost(), hrdPort());
-    if (!s.waitForConnected(800)) return false;
-    s.write(lines);
-    s.waitForBytesWritten(800);
-    s.waitForReadyRead(400);         // let HRD act before we hang up
-    s.disconnectFromHost();
-    return true;
+struct HrdTalk {
+    QList<QByteArray> lines;
+    int next = 0;
+    int added = 0;
+    int redials = 0;
+    bool answered = false;                 // on the current connection
+    QByteArray reply;
+    QString host;
+    quint16 port = 0;
+    std::function<void(int, const QString&)> done;
+};
+
+void dial(QObject* owner, std::shared_ptr<HrdTalk> talk) {
+    auto* sock = new QTcpSocket(owner);
+    auto* limit = new QTimer(sock);
+    talk->answered = false;
+    talk->reply.clear();
+    auto close = [sock, limit] {
+        limit->stop();
+        sock->disconnect();
+        sock->disconnectFromHost();
+        sock->deleteLater();
+    };
+    auto write = [sock, limit, talk] {
+        talk->reply.clear();
+        limit->start(15000);
+        sock->write(talk->lines.at(talk->next));
+    };
+    QObject::connect(sock, &QTcpSocket::connected, sock, write);
+    QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, talk, close, write] {
+        talk->reply += sock->readAll();
+        if (!talk->reply.contains("[c]")) return;
+        talk->answered = true;
+        if (talk->lines.at(talk->next).startsWith("db add")) {
+            if (!talk->reply.contains("Added")) {
+                const QString why = QString::fromUtf8(talk->reply).remove("[c]").simplified();
+                close();
+                talk->done(talk->added, why);
+                return;
+            }
+            ++talk->added;
+        }
+        if (++talk->next < talk->lines.size()) {
+            write();
+            return;
+        }
+        close();
+        talk->done(talk->added, QString());
+    });
+    QObject::connect(sock, &QTcpSocket::errorOccurred, sock,
+                     [sock, owner, talk, close](QAbstractSocket::SocketError e) {
+        const QString why = sock->errorString();
+        const bool hungUp = e == QAbstractSocket::RemoteHostClosedError
+                            && !talk->answered && talk->reply.isEmpty();
+        close();
+        if (hungUp && ++talk->redials <= 20) {
+            QTimer::singleShot(500, owner, [owner, talk] { dial(owner, talk); });
+            return;
+        }
+        talk->done(talk->added, e == QAbstractSocket::ConnectionRefusedError
+                       ? QStringLiteral("HRD Logbook is not open - start it and try again")
+                       : why);
+    });
+    QObject::connect(limit, &QTimer::timeout, sock, [talk, close] {
+        close();
+        talk->done(talk->added, QStringLiteral("no answer from HRD Logbook"));
+    });
+    limit->setSingleShot(true);
+    limit->start(15000);
+    sock->connectToHost(talk->host, talk->port);
 }
+
 } // namespace
+
+void HrdSync::talk(const QList<QByteArray>& lines, QObject* owner,
+                   const QString& host, quint16 port,
+                   std::function<void(int, const QString&)> done) {
+    if (lines.isEmpty()) return;
+    auto t = std::make_shared<HrdTalk>();
+    t->lines = lines;
+    t->host = host;
+    t->port = port;
+    t->done = std::move(done);
+    dial(owner, t);
+}
 
 QString HrdSync::updateEdited(const Qso& before, const Qso& now) {
     if (!QFileInfo::exists(mdbPath()))
@@ -347,7 +457,7 @@ QString HrdSync::updateEdited(const Qso& before, const Qso& now) {
             msg = QString("HRD: %1 entries match %2 — left alone, correct it "
                           "there").arg(keys.size()).arg(before.call);
         } else if (keys.isEmpty()) {
-            msg = sendHrdLines(dbAddCommand(now))
+            msg = sendHrdLine(dbAddCommand(now))
                 ? QString("HRD: %1 wasn't there — added").arg(now.call)
                 : QString("HRD: %1 isn't there and HRD is closed").arg(now.call);
         } else {
@@ -391,7 +501,7 @@ QString HrdSync::updateEdited(const Qso& before, const Qso& now) {
                            .arg(sets.join(", ")).arg(keys.first()))
                 && u.numRowsAffected() == 1) {
                 msg = QString("HRD: %1 corrected in place").arg(now.call);
-                sendHrdLines("ver\rdb refresh\rexit\r");   // HRD redraws
+                sendHrdLine("db refresh\r");   // HRD redraws
             } else {
                 msg = "HRD: correction failed — " + u.lastError().text();
             }
@@ -403,48 +513,23 @@ QString HrdSync::updateEdited(const Qso& before, const Qso& now) {
 }
 
 void HrdSync::sendMissing(const QList<qint64>& ids) {
-    if (!db_ || ids.isEmpty() || !sendQueue_.isEmpty()) return;
-    if (!hrdListening()) {
-        emit pushed(0, "HRD Logbook is not open — start it and try again");
-        return;
+    if (!db_ || ids.isEmpty() || sending_) return;
+    QList<QByteArray> lines;
+    for (const qint64 id : ids) {
+        const Qso q = db_->qso(id);
+        if (q.id >= 0) lines << dbAddCommand(q);
     }
-    sendQueue_ = ids;
-    sent_ = 0;
-    sendNext();
-}
-
-// One QSO per connection, paced, the way HRD's command port expects a
-// client to talk: connect, ver, db add, exit.
-void HrdSync::sendNext() {
-    if (sendQueue_.isEmpty()) {
-        emit pushed(sent_, QString());
-        return;
-    }
-    const Qso q = db_->qso(sendQueue_.takeFirst());
-    if (q.id < 0) { sendNext(); return; }
-    const QByteArray cmd = dbAddCommand(q);
-    auto* sock = new QTcpSocket(this);
-    connect(sock, &QTcpSocket::connected, sock, [sock, cmd] {
-        sock->write(cmd);
-        sock->flush();
-        sock->disconnectFromHost();
+    if (lines.isEmpty()) return;
+    const int total = lines.size();
+    lines << QByteArrayLiteral("db refresh\r");   // HRD redraws its list
+    sending_ = true;
+    talk(lines, this, hrdHost(), hrdPort(),
+         [this, total](int added, const QString& why) {
+        sending_ = false;
+        std::fprintf(stderr, "[hrd] added %d of %d %s\n", added, total,
+                     qPrintable(why));
+        emit pushed(added, added == total ? QString() : why);
     });
-    connect(sock, &QTcpSocket::disconnected, this, [this, sock] {
-        sock->deleteLater();
-        ++sent_;
-        QTimer::singleShot(150, this, [this] { sendNext(); });
-    });
-    connect(sock, &QTcpSocket::errorOccurred, this,
-            [this, sock](QAbstractSocket::SocketError e) {
-        if (e == QAbstractSocket::RemoteHostClosedError) return;  // normal end
-        const QString why = sock->errorString();
-        sock->disconnect(this);          // no second report from disconnected
-        sock->deleteLater();
-        const int left = sendQueue_.size() + 1;
-        sendQueue_.clear();
-        emit pushed(sent_, QString("stopped with %1 left: %2").arg(left).arg(why));
-    });
-    sock->connectToHost(hrdHost(), hrdPort());
 }
 
 } // namespace ttc
