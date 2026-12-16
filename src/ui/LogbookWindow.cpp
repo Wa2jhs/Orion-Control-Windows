@@ -100,7 +100,7 @@ LogbookWindow::LogbookWindow(LogDb* db, const CtyLookup* cty,
     tools->addWidget(expBtn);
 #ifdef Q_OS_WIN
     // Windows: HRD Logbook holds cqrlog's seat (log/StationLog.h).
-    auto* cqrBtn = new QPushButton("→ HRD", this);
+    auto* cqrBtn = new QPushButton("Check against HRD", this);
     cqrBtn->setToolTip(
         "Compare this log against HRD Logbook and send it whatever it's\n"
         "missing (HRD Logbook must be open to receive).\n"

@@ -341,7 +341,7 @@ void MainWindow::openLogbookWindow() {
                             + hrdNote,
                         12000);
                 });
-        // "→ cqrlog": compare, confirm with the count, then send —
+        // The logbook's check button: compare, confirm with the count, then send —
         // cqrlog is the award log, nothing goes over without a yes.
         // (HRD Logbook on Windows — the same yes-first rule holds there.)
         connect(logbookWin_, &LogbookWindow::cqrlogSyncRequested, this,
@@ -352,15 +352,24 @@ void MainWindow::openLogbookWindow() {
                 });
         connect(cqrSync_, &StationSync::missingReady, this,
                 [this](const QList<qint64>& ids, const QString& err) {
+                    // Answer on the logbook, where the button was pressed:
+                    // the main window's status line is behind it.
+                    const auto say = [this](const QString& text) {
+                        QMessageBox::information(
+                            logbookWin_, "Check against " TTC_STATION_LOG, text);
+                    };
                     if (!err.isEmpty()) {
                         statusBar()->showMessage(
                             TTC_STATION_LOG " sync: " + err, 8000);
+                        say("Could not check: " + err);
                         return;
                     }
                     if (ids.isEmpty()) {
                         statusBar()->showMessage(
                             TTC_STATION_LOG " has everything — logs are "
                             "in sync", 6000);
+                        say(TTC_STATION_LOG " has everything — the logs "
+                            "are in sync.");
                         return;
                     }
                     const auto a = QMessageBox::question(
@@ -383,6 +392,13 @@ void MainWindow::openLogbookWindow() {
                             : QString("→ " TTC_STATION_LOG ": %1 sent, "
                                       "then %2").arg(n).arg(err),
                         err.isEmpty() ? 8000 : 15000);
+                    QMessageBox::information(
+                        logbookWin_, "Sync to " TTC_STATION_LOG,
+                        err.isEmpty()
+                            ? QString("%1 QSO%2 sent to " TTC_STATION_LOG ".")
+                                  .arg(n).arg(n == 1 ? "" : "s")
+                            : QString("%1 sent, then it stopped: %2")
+                                  .arg(n).arg(err));
                 });
     }
     logbookWin_->show();
