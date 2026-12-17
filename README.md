@@ -23,9 +23,12 @@ logbook with online log uploads, a contest deck, an RTTY modem, WinKeyer
 keying, rotor control, and `rigctld` emulation so **WSJT-X, fldigi, N1MM and
 GridTracker keep working unchanged**: one serial port, no flrig.
 
-> **Status: ALPHA, Orion-only.** Daily-driven at one station; you are among
-> the first others to run it. Expect rough edges, report everything. The
-> Omni VII personality exists in the code but is currently untested.
+> **Status: ALPHA.** Daily-driven at one station; you are among the first
+> others to run it. Expect rough edges, report everything. The **Ten-Tec
+> Omni VII (588)** is also supported (pick *USS Omni VII* as the radio model
+> in Station setup): on Windows its receive side is verified (frequency, mode,
+> filter and S-meter over serial CAT with RTS/CTS, plus the panadapter); its
+> transmit paths have not been flown on Windows.
 
 ## Downloads
 
@@ -159,7 +162,7 @@ SDR, or both were connected. Screenshots welcome.
 
 - **US band plan** assumptions (60 m channels, CW skimmer windows,
   band-plan shading).
-- Orion-only until the Omni VII path is tested again.
+- Omni VII: receive verified on Windows (serial CAT 57600 8N1 with RTS/CTS); transmit, voice keyer and RTTY not yet flown. Ethernet (REMOTE mode) untested on Windows.
 - One console instance at a time (exclusive serial port, single-tuner SDR).
 - The Linux build's cqrlog and Not1MM links don't apply on Windows; HRD
   Logbook takes cqrlog's place (above).
