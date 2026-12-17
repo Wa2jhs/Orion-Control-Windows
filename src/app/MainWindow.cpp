@@ -136,7 +136,7 @@ static RadioController* makeRadio(QObject* parent) {
 // with their NCC hull numbers — the radios' real Ten-Tec model numbers —
 // served 2026-07-16 to 2026-08-02; the ship theme lives on in the
 // backdrop gallery).
-static QString shipName() {
+[[maybe_unused]] static QString shipName() {
     const QString model = radioModelChoice();
     if (model == "omni8" || model == "omni7") return "Omni VII Control";
     if (model == "orion2")                    return "Orion II Control";
@@ -147,7 +147,7 @@ MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), radio_(makeRadio(this)), rigctld_(radio_) {
     // The operator reads the version off the title bar: "V0.2.6", without
     // the tag's build date.
-    setWindowTitle(shipName() + "  V"
+    setWindowTitle(QStringLiteral("Orion Control for Windows  V")
                    + QString(TTC_VERSION).section('-', 0, 0).remove(QLatin1Char('v')));
 
     pan_ = new PanadapterWidget(this);
