@@ -133,18 +133,18 @@ if ($Sdrplay -and -not (Select-String -Quiet -SimpleMatch -Path $cfgLog -Pattern
 }
 cmake --build $bld -j 8
 if ($LASTEXITCODE -ne 0) { Fail "build failed" }
-if (-not (Test-Path "$bld\tentec-console.exe")) { Fail "build produced no exe" }
+if (-not (Test-Path "$bld\Orion-Control-Windows.exe")) { Fail "build produced no exe" }
 
 # ---- Stage ------------------------------------------------------------------
 Step "Stage + windeployqt"
 $name  = "Orion-Control-Windows-$tag-win64"
 $stage = Join-Path $bld $name
 New-Item -ItemType Directory -Path $stage | Out-Null
-Copy-Item "$bld\tentec-console.exe" $stage
+Copy-Item "$bld\Orion-Control-Windows.exe" $stage
 
 # Qt runtime beside the exe, plus the VC++ redistributable installer for a PC
 # that has never had it.
-& $windeployqt --release --no-translations --compiler-runtime (Join-Path $stage "tentec-console.exe")
+& $windeployqt --release --no-translations --compiler-runtime (Join-Path $stage "Orion-Control-Windows.exe")
 if ($LASTEXITCODE -ne 0) { Fail "windeployqt failed" }
 
 Step "Stage WDSP (FFTW), Copy Assist (whisper.cpp + model)"
@@ -199,7 +199,7 @@ BEFORE YOU RUN IT
   itself. Without it the console still runs the radio, with a dark panadapter.
 
 RUN
-  Unzip the WHOLE folder anywhere and run tentec-console.exe inside it. The
+  Unzip the WHOLE folder anywhere and run Orion-Control-Windows.exe inside it. The
   files beside it are needed. If Windows says a runtime DLL is missing, run
   vc_redist.x64.exe (in this folder) once.
   First launch opens Setup > Station: pick the radio's COM port there.
@@ -215,7 +215,7 @@ IN THIS FOLDER
                           first use.
   licenses\               the licenses of everything bundled
 
-FreeDV RADE digital voice is built into tentec-console.exe.
+FreeDV RADE digital voice is built into Orion-Control-Windows.exe.
 
 Older Windows builds stay available on the Releases page of the repository.
 "@ | Set-Content (Join-Path $stage "README-WINDOWS.txt")

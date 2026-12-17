@@ -132,7 +132,7 @@ Qt6/C++20 Flex-style console for Ten-Tec Orion (565/566) and Omni VII
 radios with an SDRplay RSP2 panadapter. One binary, two personalities
 (`TTC_RADIO=orion|omni8`, or the `radio/model` setting). Linux only.
 The hull numbers are the real Ten-Tec model numbers; the binary stays
-`tentec-console` (launchers and docs depend on it).
+`tentec-console` on Linux; the Windows exe is `Orion-Control-Windows.exe` (CMake OUTPUT_NAME) while the settings key and data folders stay `tentec-console` so every build shares them.
 
 ## Build & run
 

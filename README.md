@@ -60,7 +60,7 @@ anyway**.
 2. Download the `Orion-Control-Windows-...-win64.zip` you want from
    [Releases](https://github.com/n8mus/Orion-Control-Windows/releases).
 3. Right-click the zip and choose **Extract All**, then run
-   `tentec-console.exe` in the extracted folder. Do not run it from inside
+   `Orion-Control-Windows.exe` in the extracted folder. Do not run it from inside
    the zip: the files beside the exe are needed. If Windows reports a missing
    runtime DLL, run `vc_redist.x64.exe` from the same folder once.
 4. The **Station setup** dialog opens on first run. Settings live per-user

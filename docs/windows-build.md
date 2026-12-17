@@ -178,7 +178,7 @@ To run from the build folder, the runtime must sit beside the exe:
 
 ```bat
 C:\Users\jon55\third_party\qt-latest\6.8.3\msvc2022_64\bin\windeployqt.exe ^
-  --release --no-translations --compiler-runtime build-win\tentec-console.exe
+  --release --no-translations --compiler-runtime build-win\Orion-Control-Windows.exe
 copy C:\Users\jon55\third_party\fftw-install\bin\fftw3.dll build-win\
 copy C:\Users\jon55\third_party\whisper-install\bin\whisper.dll build-win\
 copy C:\Users\jon55\third_party\whisper-install\bin\ggml*.dll build-win\
@@ -240,7 +240,7 @@ into `build-win\lib\fonts\`. Then, in PowerShell:
 $env:QT_QPA_PLATFORM = "offscreen"; $env:TTC_SELFTEST = "8"
 $env:TTC_RIGCTLD_PORT = "14599"; $env:TTC_RADIO = "orion"
 $env:TTC_RADIO_DEV = "NUL"; $env:TTC_PROFILE = "selftest"
-Start-Process build-win\tentec-console.exe -WorkingDirectory build-win `
+Start-Process build-win\Orion-Control-Windows.exe -WorkingDirectory build-win `
   -RedirectStandardError err.txt -RedirectStandardOutput out.txt -Wait
 ```
 
