@@ -1,15 +1,21 @@
 # Orion Control for Windows
 
-*(An independent project, not affiliated with or endorsed by Ten-Tec. Ten-Tec model numbers:
+*(An independent project, not affiliated with or endorsed by Ten-Tec or SDRplay. Ten-Tec model numbers:
 Orion = 565, Orion II = 566, Omni VII = 588.)*
 
-> **This is the standalone Windows edition.** It has its own repository, its
+> **Also for the Orion: [AetherSDR-Orion for Windows](https://github.com/n8mus/AetherSDR-Orion-Windows)**, a separate build with the AetherSDR-style interface. Only one of the two can run at a time, since both want the radio's serial port.
+
+> **This is the standalone Windows edition of Orion Control.** It has its own repository, its
 > own releases and its own version numbers, and it is developed independently
 > of the Linux console. Nothing here tracks or depends on that project.
 
-A Flex/SmartSDR-style console for the **Ten-Tec Orion (565/566)** on Windows
-10/11: full computer control, a live wideband **panadapter/waterfall** fed by
-an SDRplay RSP, drag-the-filter-edges tuning, a draggable notch, CW decode
+**A Windows console for the Ten-Tec Orion (565/566) radio with an SDRplay RSP
+panadapter.** You need both: the Orion is the radio, connected by its serial
+CAT port, and the SDRplay RSP (with the free SDRplay API driver) draws the
+live spectrum and waterfall. The full list is under [What you need](#what-you-need).
+
+It gives you full computer control of the Orion on Windows 10/11, a live
+wideband **panadapter/waterfall**, drag-the-filter-edges tuning, a draggable notch, CW decode
 and a multi-channel **CW skimmer**, DX-cluster/RBN/POTA spots painted on the
 spectrum, whole-band overview landings on the band buttons, an **SWR sweep**
 plotted right on the pan, a **real-VOACAP propagation overlay**, a built-in
