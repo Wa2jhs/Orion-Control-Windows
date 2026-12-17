@@ -137,7 +137,7 @@ if (-not (Test-Path "$bld\tentec-console.exe")) { Fail "build produced no exe" }
 
 # ---- Stage ------------------------------------------------------------------
 Step "Stage + windeployqt"
-$name  = "tentec-console-$tag-win64"
+$name  = "Orion-Control-Windows-$tag-win64"
 $stage = Join-Path $bld $name
 New-Item -ItemType Directory -Path $stage | Out-Null
 Copy-Item "$bld\tentec-console.exe" $stage

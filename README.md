@@ -57,7 +57,7 @@ anyway**.
    installer. It is proprietary, so it is never bundled here; the console
    finds your install by itself. Skip this step and the console runs
    radio-only with a dark panadapter.
-2. Download the `tentec-console-...-win64.zip` you want from
+2. Download the `Orion-Control-Windows-...-win64.zip` you want from
    [Releases](https://github.com/n8mus/Orion-Control-Windows/releases).
 3. Right-click the zip and choose **Extract All**, then run
    `tentec-console.exe` in the extracted folder. Do not run it from inside
