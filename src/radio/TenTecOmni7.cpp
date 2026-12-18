@@ -156,6 +156,9 @@ bool TenTecOmni7::open(const std::string& device) {
         caps_.catTxControls = true;    // REMOTE mode: power/mic/proc/tune live
         caps_.radioTune = true;        // TUNE = the radio's own *C2A cycle
         caps_.remoteSpeaker = true;    // SPKR button
+        caps_.catCwKeying = true;      // typed CW: *C2K into the internal keyer
+        caps_.catCwBuffer = true;      // ?C2K reports its type-ahead buffer
+        send("?C2F");                  // keyer mode A/B, kept when we enable it
         send("?C1P");                  // tuner in/out, for TUNE's restore
         send("?C1N");                  // transmitter enable, TUNE's gate
         // Remote work: silence the radio's speaker (*C2O, ASCII digit —
@@ -372,6 +375,37 @@ void TenTecOmni7::setTxRolloff(int hz)    { send(QByteArray("*C1J") + char(clamp
 void TenTecOmni7::setAntenna(int sel)     { send(QByteArray("*C1V") + char(clampi(sel, 0, 3))); }
 void TenTecOmni7::queryAntenna()          { send("?C1V"); }
 void TenTecOmni7::setTunerEnabled(bool o) { tunerIn_ = o ? 1 : 0; send(QByteArray("*C1P") + char(o ? 1 : 0)); }
+// ---- Typed CW (REMOTE mode only; prog ref Rev 1.009 pp.46, 48, 57-58) ------
+// *C2K <count> <ASCII>: the internal keyer clocks the character out at its
+// own speed, weighting and rise/fall, IF it is on (*C2F bit 2). A count equal
+// to the last one is ignored by the radio, so each character goes twice
+// with the same count: a lost UDP datagram costs nothing, and a duplicate
+// is not a second letter.
+void TenTecOmni7::sendCwChar(char c) {
+    if (!udp_) return;
+    const QByteArray cmd = QByteArray("*C2K") + char(++cwCount_) + c;
+    send(cmd);
+    send(cmd);
+}
+
+// *C2F: b0 Curtis mode A, b1 mode B, b2 internal keyer on. The operator's
+// A/B choice (read at connect) is kept; mode A if the radio never said.
+void TenTecOmni7::setCwKeyerEnabled(bool on) {
+    if (!udp_) return;
+    int ab = c2f_ >= 0 ? (c2f_ & 0x03) : 0;
+    if (ab == 0 || ab == 0x03) ab = 0x01;
+    c2f_ = ab | (on ? 0x04 : 0);
+    send(QByteArray("*C2F") + char(c2f_));
+}
+
+// *C2L: 5..63 wpm, sent as wpm * 127 / 63.
+void TenTecOmni7::setCwKeyerSpeed(int wpm) {
+    if (!udp_) return;
+    send(QByteArray("*C2L") + char(clampi(wpm, 5, 63) * 127 / 63));
+}
+
+void TenTecOmni7::queryCwBuffer() { if (udp_) send("?C2K"); }
+
 void TenTecOmni7::startTune()             { send("*C2A"); }
 void TenTecOmni7::queryTuner()            { send("?C2A"); }
 
@@ -719,6 +753,13 @@ void TenTecOmni7::handleMsg(const QByteArray& m) {
                 if (v == '0' || v == '1') v -= '0';
                 if (v == 0 || v == 1) tunerIn_ = v;
             }
+            else if (key == "C2K" || key == "CWK")    // the doc spells it both ways
+                emit cwBufferReported(u8(3));
+            else if (key == "C2F") {
+                c2f_ = u8(3) & 0x07;
+                emit cwKeyerEnabledReported(c2f_ & 0x04);
+            }
+            else if (key == "C2L") emit cwKeyerSpeedReported(u8(3) * 63 / 127);
             else if (key == "C2A") {
                 if (tunerIn_ < 0) tunerIn_ = u8(3) & 0x01;
                 emit tunerReported(u8(3) & 0x01);

@@ -3,6 +3,7 @@
 
 #include "log/QsoContext.h"
 #include "cw/CwKeyer.h"
+#include "cw/OmniKeyer.h"
 #include "cw/OrionKeyer.h"
 #include "cw/WinKeyer.h"
 #include "radio/RadioController.h"
@@ -1050,7 +1051,7 @@ void CwWindow::applyKeyerChoice() {
         && !QSettings().value("cw/port").toString().isEmpty()) {
         const auto go = QMessageBox::warning(
             this, "Switch to the radio's keyer?",
-            "The Orion's internal keyer reads the KEY jack as a PADDLE.\n\n"
+            "The radio's internal keyer reads the KEY jack as a PADDLE.\n\n"
             "Unplug the WinKeyer from the KEY jack first, or the radio will "
             "see its key-down as a held dit and send continuous dits.",
             QMessageBox::Ok | QMessageBox::Cancel);
@@ -1067,7 +1068,14 @@ void CwWindow::applyKeyerChoice() {
         keyer_ = nullptr;
     }
     if (want == "winkeyer")   keyer_ = new WinKeyer(this);
-    else if (want == "radio") keyer_ = new OrionKeyer(radio_, this);
+    else if (want == "radio") {
+        // The Omni reports its type-ahead buffer, so it gets the backend
+        // that feeds by measurement; the Orion keeps its timing model.
+        if (radio_ && radio_->caps().catCwBuffer)
+            keyer_ = new OmniKeyer(radio_, this);
+        else
+            keyer_ = new OrionKeyer(radio_, this);
+    }
     else                      keyer_ = new NullKeyer(this);
     keyerKind_ = want;
     wireKeyer();

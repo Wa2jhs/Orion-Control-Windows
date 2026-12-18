@@ -133,12 +133,19 @@ private:
     int txEnable_ = -1;                                  // *C1N state, -1 unknown
     bool pttOn_ = false;                                 // we keyed with *T
     void sendAudioPort(const QByteArray& payload);       // *T frames as OnePlug
-    char keyD1_ = 0x0C;                                  // OnePlug *T d1: 0C rig audio, 04 TRIP stream
+    char keyD1_ = 0x0C;
+    quint8 cwCount_ = 0;                 // *C2K: a new value = a new character
+    int c2f_ = -1;                       // last *C2F/?C2F keyer mode bits                                  // OnePlug *T d1: 0C rig audio, 04 TRIP stream
     QTimer* tuneKeyAlive_ = nullptr;                     // re-key every 2 s
     bool spkr_ = false;                                  // SPKR: radio speaker, no RIP
     int ripVol_ = 100;                                   // computer volume for RIP
     bool listeningOnComputer() const { return rip_ && !spkr_; }
-    bool micViaStream() const;           // TRIP on: MIC slider = line-in gain
+    bool micViaStream() const;
+    // Typed CW through the internal keyer (REMOTE mode, *C2K/*C2F/*C2L).
+    void sendCwChar(char c) override;
+    void setCwKeyerEnabled(bool on) override;
+    void setCwKeyerSpeed(int wpm) override;
+    void queryCwBuffer() override;           // TRIP on: MIC slider = line-in gain
     qint64 tuneStopSentMs_ = -1;                         // stop owed to a silent radio
     bool trace_ = false;
 };

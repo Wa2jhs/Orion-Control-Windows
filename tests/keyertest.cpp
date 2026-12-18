@@ -3,6 +3,7 @@
 // without keying anything. The pacing IS the safety mechanism (the real
 // radio buffers and *TU cannot abort), so it deserves a test that runs
 // on every build rather than an on-air trial.
+#include "cw/OmniKeyer.h"
 #include "cw/OrionKeyer.h"
 #include "radio/RadioController.h"
 
@@ -39,6 +40,43 @@ public:
     QElapsedTimer clock;
     bool keyerOn = false, ptt = false;
     int speed = 0;
+};
+
+// The Omni: a 16-slot type-ahead buffer that keys one character every
+// charMs and answers ?C2K a few ms later, either as free slots (the
+// reference's worked example) or as characters waiting (its table).
+class OmniStub : public RadioController {
+public:
+    explicit OmniStub(bool slotsFree) : slotsFree_(slotsFree) {
+        caps_.catCwKeying = true;
+        caps_.catCwBuffer = true;
+        drain.setInterval(charMs);
+        QObject::connect(&drain, &QTimer::timeout, [this] {
+            if (!buf.empty()) { keyed.push_back(buf.front()); buf.erase(buf.begin()); }
+        });
+        drain.start();
+    }
+    const CapabilityProfile& caps() const override { return caps_; }
+    bool connected() const override { return true; }
+    bool open(const std::string&) override { return true; }
+    void sendCwChar(char c) override {
+        if (int(buf.size()) >= 16) { ++overflow; return; }
+        buf.push_back(c);
+        maxHeld = std::max(maxHeld, int(buf.size()));
+    }
+    void setCwKeyerEnabled(bool on) override { keyerOn = on; ++keyerToggles; }
+    void setCwKeyerSpeed(int wpm) override { speed = wpm; }
+    void queryCwBuffer() override {
+        const int n = int(buf.size());
+        QTimer::singleShot(5, [this, n] { emit cwBufferReported(slotsFree_ ? 16 - n : n); });
+    }
+    CapabilityProfile caps_;
+    QTimer drain;
+    int charMs = 40;
+    std::vector<char> buf, keyed;
+    int maxHeld = 0, overflow = 0, speed = 0, keyerToggles = 0;
+    bool keyerOn = false;
+    bool slotsFree_;
 };
 
 int failures = 0;
@@ -203,6 +241,51 @@ int main(int argc, char** argv) {
               "SN has no rig character, so falls back to two letters");
         k2.close();
         check(!r2.keyerOn, "close() puts the internal keyer back off");
+    }
+
+    for (bool slotsFree : {true, false}) {
+        std::printf("\nOmniKeyer, ?C2K counting %s:\n",
+                    slotsFree ? "free slots" : "characters waiting");
+        OmniStub r(slotsFree);
+        OmniKeyer k(&r);
+        check(k.open(), "open() succeeds on an Omni over Ethernet");
+        check(r.keyerOn, "open() turns the internal keyer on");
+        k.setSpeed(30);
+        check(r.speed == 30, "speed reaches the radio");
+        pump(100);                                   // calibrate while idle
+        const std::string msg = "CQ CQ DE N8EM N8EM K";
+        k.send(QString::fromStdString(msg));
+        pump(2500);
+        check(std::string(r.keyed.begin(), r.keyed.end()) == msg,
+              "every character keyed, in order, spaces included");
+        check(r.maxHeld <= OmniKeyer::kCushion,
+              "the radio never holds more than the cushion");
+        check(r.overflow == 0, "the 16-slot buffer never overflows");
+
+        r.keyed.clear();
+        k.sendProsign('S', 'K'); k.sendProsign('K', 'N'); k.sendProsign('A', 'R');
+        k.sendProsign('B', 'K');
+        pump(600);
+        check(std::string(r.keyed.begin(), r.keyed.end()) == ">(+BK",
+              "SK KN AR use the Omni's symbols, BK falls back to letters");
+
+        r.keyed.clear();
+        r.drain.setInterval(200);                    // slow: build a backlog
+        k.send(QStringLiteral("THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"));
+        pump(500);
+        k.stop();
+        const size_t handed = r.keyed.size() + r.buf.size();
+        pump(400);
+        check(handed <= size_t(OmniKeyer::kCushion + 3),
+              "STOP: no more than the cushion was ever handed over");
+        check(r.keyed.size() + r.buf.size() == handed,
+              "STOP: nothing further is handed over after it");
+        k.send(QStringLiteral("~#"));                // nothing sendable
+        pump(100);
+        check(r.keyed.size() + r.buf.size() == handed,
+              "characters off the Omni's table are dropped, not sent");
+        k.close();
+        check(!r.keyerOn, "close() puts the internal keyer back off");
     }
 
     std::printf("\n%s\n", failures ? "FAILURES" : "all passed");

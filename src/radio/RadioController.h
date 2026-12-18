@@ -27,6 +27,9 @@ struct CapabilityProfile {
     bool  catCwControls    = false;  // CW & keyer group (sidetone level/pitch,
                                      // QSK delay, envelope). Orion only.
     bool  catCwKeying      = false;  // can key CW over CAT ("/c"). Orion v3.
+                                     // Omni VII over Ethernet (*C2K).
+    bool  catCwBuffer      = false;  // the radio reports its CW type-ahead
+                                     // buffer (queryCwBuffer). Omni VII.
     bool  remoteSpeaker    = false;  // SPKR: radio speaker vs the computer's
                                      // stream (Omni VII over Ethernet, *C2O)
     bool  radioTune        = false;  // TUNE = the radio's own front-panel
@@ -143,6 +146,11 @@ public:
     virtual void sendCwChar(char c) {}
     virtual void setCwKeyerEnabled(bool on) {}
     virtual void setCwKeyerSpeed(int wpm) {}
+    // Omni VII: ask how full the internal keyer's type-ahead buffer is;
+    // the answer comes back as cwBufferReported (the raw count -- the
+    // programmer's reference contradicts itself on whether it is slots
+    // free or characters waiting, so OmniKeyer calibrates it while idle).
+    virtual void queryCwBuffer() {}
 
     // Audio outputs.
     virtual void setAfVolume(Rx, int /*pct*/) {}
@@ -218,6 +226,7 @@ signals:
     void cwKeyerSpeedReported(int wpm);      // read-only: the RADIO's keyer,
     void cwKeyerWeightReported(int pct);     // not the WinKeyer's speed pot
     void cwKeyerEnabledReported(bool on);
+    void cwBufferReported(int raw);          // Omni VII ?C2K, see queryCwBuffer
 };
 
 } // namespace ttc

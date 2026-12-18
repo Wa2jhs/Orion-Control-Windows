@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "cw/OmniKeyer.h"
+#include "radio/RadioController.h"
+
+#include <QHash>
+#include <QTimer>
+#include <algorithm>
+
+namespace ttc {
+
+namespace {
+constexpr int kPollMs = 60;              // ?C2K cadence while sending
+constexpr int kLostMs = 400;             // an unanswered query is given up
+constexpr int kDeadPolls = 10;           // ...and this many in a row = error
+} // namespace
+
+// Letters, digits, the word space, and the symbols on p.57 of the
+// programmer's reference. Anything else is dropped here rather than handed
+// to a radio that would ignore it.
+bool OmniKeyer::sendable(QChar c) {
+    const QChar u = c.toUpper();
+    if (u == QLatin1Char(' ')) return true;
+    if ((u >= QLatin1Char('A') && u <= QLatin1Char('Z'))
+        || (u >= QLatin1Char('0') && u <= QLatin1Char('9')))
+        return true;
+    static const QString kSymbols = QStringLiteral("\"'()+*,-./:;=?@_!><%&");
+    return kSymbols.contains(u);
+}
+
+OmniKeyer::OmniKeyer(RadioController* radio, QObject* parent)
+    : CwKeyer(parent), radio_(radio) {
+    poll_ = new QTimer(this);
+    poll_->setInterval(kPollMs);
+    connect(poll_, &QTimer::timeout, this, &OmniKeyer::poll);
+    if (radio_)
+        connect(radio_, &RadioController::cwBufferReported, this,
+                &OmniKeyer::onBuffer);
+}
+
+bool OmniKeyer::open() {
+    if (!radio_ || !radio_->connected()) {
+        err_ = "no radio connected";
+        return false;
+    }
+    if (!radio_->caps().catCwKeying || !radio_->caps().catCwBuffer) {
+        err_ = "typed CW needs the Omni VII over Ethernet (REMOTE mode)";
+        return false;
+    }
+    // Turning the internal keyer on makes the radio read its KEY jack as a
+    // paddle: a WinKeyer still plugged in there would key a held dit.
+    // CwWindow asks before switching to this backend for that reason.
+    radio_->setCwKeyerEnabled(true);
+    radio_->setCwKeyerSpeed(wpm_);
+    open_ = true;
+    err_.clear();
+    idle_ = -1;                          // calibrate ?C2K before sending
+    unacked_ = 0;
+    waiting_ = false;
+    silentPolls_ = 0;
+    poll_->start();
+    return true;
+}
+
+void OmniKeyer::close() {
+    stop();
+    poll_->stop();
+    if (radio_ && open_) radio_->setCwKeyerEnabled(false);
+    open_ = false;
+}
+
+void OmniKeyer::setSpeed(int wpm) {
+    wpm_ = std::clamp(wpm, kCaps.wpmMin, kCaps.wpmMax);
+    if (open_ && radio_) radio_->setCwKeyerSpeed(wpm_);
+}
+
+void OmniKeyer::send(const QString& text) {
+    if (!open_) return;
+    for (QChar c : text.toUpper())
+        if (sendable(c)) pending_.enqueue(c);
+    if (pending_.isEmpty()) return;
+    setBusy(true);
+    if (!poll_->isActive()) poll_->start();
+    if (idle_ >= 0 && !waiting_) feed(lastInRadio_ + unacked_);
+}
+
+// The Omni's table already holds these prosigns as single symbols (p.57).
+void OmniKeyer::sendProsign(char a, char b) {
+    static const QHash<QString, QChar> kNative = {
+        {"AR", '+'}, {"AS", '*'}, {"KN", '('}, {"SK", '>'},
+        {"AA", '<'}, {"BT", '='}, {"KA", '%'}, {"SN", '&'},
+    };
+    const QString pair = (QString(QChar(a)) + QChar(b)).toUpper();
+    const QChar native = kNative.value(pair);
+    send(native.isNull() ? pair : QString(native));
+}
+
+void OmniKeyer::poll() {
+    if (!radio_) return;
+    if (waiting_) {
+        if (asked_.elapsed() < kLostMs) return;
+        waiting_ = false;                // lost on the wire: ask again
+        if (++silentPolls_ == kDeadPolls) {
+            err_ = "the radio is not answering ?C2K — is it in REMOTE mode?";
+            emit errorOccurred(err_);
+        }
+    }
+    // Nothing to do once calibrated, idle and empty: stop asking.
+    if (idle_ >= 0 && pending_.isEmpty() && !busy_) {
+        poll_->stop();
+        return;
+    }
+    unacked_ = 0;                        // the reply will count all sent so far
+    waiting_ = true;
+    asked_.start();
+    radio_->queryCwBuffer();
+}
+
+void OmniKeyer::onBuffer(int raw) {
+    if (!open_) return;
+    waiting_ = false;
+    silentPolls_ = 0;
+    if (idle_ < 0) {                     // first answer, nothing sent yet
+        idle_ = raw;
+        lastInRadio_ = 0;
+    }
+    // Free-slot counting: a value above the idle one means the idle read
+    // caught leftovers -- the larger number is the real empty.
+    if (idle_ > 0 && raw > idle_) idle_ = raw;
+    const int inRadio = idle_ > 0 ? std::max(0, idle_ - raw) : raw;
+    lastInRadio_ = inRadio;
+    feed(inRadio + unacked_);
+    if (pending_.isEmpty() && inRadio == 0 && unacked_ == 0) setBusy(false);
+}
+
+// Top the radio up to kCushion characters.
+void OmniKeyer::feed(int inRadio) {
+    int room = kCushion - inRadio;
+    while (room-- > 0 && !pending_.isEmpty()) {
+        radio_->sendCwChar(pending_.dequeue().toLatin1());
+        ++unacked_;
+    }
+}
+
+void OmniKeyer::stop() {
+    pending_.clear();
+    // The reference documents no command that empties the radio's buffer;
+    // dropping the keyer and bringing it straight back is the one lever
+    // there is. Whether it cuts the characters already handed over is
+    // for the air to say -- the cushion caps the overhang either way.
+    if (open_ && radio_ && busy_) {
+        radio_->setCwKeyerEnabled(false);
+        radio_->setCwKeyerEnabled(true);
+    }
+    setBusy(false);
+}
+
+void OmniKeyer::backspace() {
+    if (!pending_.isEmpty()) pending_.removeLast();
+}
+
+void OmniKeyer::setBusy(bool b) {
+    if (busy_ == b) return;
+    busy_ = b;
+    emit busyChanged(b);
+}
+
+} // namespace ttc

@@ -207,6 +207,7 @@ add_executable(tentec-console
   src/cw/WinKeyer.cpp           src/cw/WinKeyer.h
                                 src/cw/CwKeyer.h
   src/cw/OrionKeyer.cpp         src/cw/OrionKeyer.h
+  src/cw/OmniKeyer.cpp          src/cw/OmniKeyer.h
   src/cw/CwWindow.cpp           src/cw/CwWindow.h
   src/cw/CwDeck.cpp             src/cw/CwDeck.h
   src/cw/CwMacros.cpp           src/cw/CwMacros.h
@@ -531,7 +532,7 @@ add_executable(contestuitest EXCLUDE_FROM_ALL
   src/cw/CwMacros.cpp src/log/QsoContext.h
   src/net/RotorLink.cpp src/net/RotorClient.cpp src/net/RotorServer.cpp
   src/radio/DcuRotor.cpp src/radio/SerialPort.cpp
-  src/cw/CwWindow.cpp src/cw/WinKeyer.cpp src/cw/OrionKeyer.cpp
+  src/cw/CwWindow.cpp src/cw/WinKeyer.cpp src/cw/OrionKeyer.cpp src/cw/OmniKeyer.cpp
   src/cw/CwKeyer.h
   src/util/CtyLookup.cpp src/util/LogbookIndex.cpp
   src/log/LogDb.cpp src/log/Adif.cpp src/log/QrzLookup.cpp
@@ -606,6 +607,7 @@ target_link_libraries(skimreplay PRIVATE Qt6::Core Qt6::Gui)
 add_executable(keyertest EXCLUDE_FROM_ALL
   tests/keyertest.cpp
   src/cw/OrionKeyer.cpp src/cw/OrionKeyer.h
+  src/cw/OmniKeyer.cpp src/cw/OmniKeyer.h
   src/cw/CwKeyer.h                     # Q_OBJECT, no .cpp -> list for moc
   src/radio/RadioController.h)
 target_include_directories(keyertest PRIVATE src)
