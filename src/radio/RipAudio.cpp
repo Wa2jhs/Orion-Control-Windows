@@ -21,7 +21,8 @@ RipAudio::RipAudio(QObject* parent) : QObject(parent) {
 
 RipAudio::~RipAudio() { stop(); }
 
-bool RipAudio::start(quint32 host, quint16 cmdPort, quint16 passcode) {
+bool RipAudio::start(quint32 host, quint16 cmdPort, quint16 passcode,
+                     quint16 localCmdPort) {
     if (sock_) return true;
     host_ = host;
     audioPort_ = quint16(cmdPort + 2);
@@ -29,7 +30,8 @@ bool RipAudio::start(quint32 host, quint16 cmdPort, quint16 passcode) {
     sock_ = new QUdpSocket(this);
     // Symmetric ports, same rule as the command channel: the radio streams
     // TO the audio port, so we must own it locally.
-    if (!sock_->bind(QHostAddress::AnyIPv4, audioPort_)) {
+    if (!sock_->bind(QHostAddress::AnyIPv4,
+                     localCmdPort ? quint16(localCmdPort + 2) : audioPort_)) {
         delete sock_;
         sock_ = nullptr;
         return false;
@@ -87,7 +89,18 @@ void RipAudio::pause() {
 #endif
 }
 
+void RipAudio::setMuted(bool muted, bool keyed) {
+    muted_ = muted;
+    if (muted) {
+        pause();
+        if (!keyed) sendEnable(false);        // radio stops streaming
+    } else if (!keyed) {
+        resume();                             // a keyed rig resumes on un-key
+    }
+}
+
 void RipAudio::resume() {
+    if (muted_) return;                       // SPKR: radio speaker, no RIP
     if (!sock_ || !keepalive_) return;
     sendEnable(true);                         // re-arm RIP immediately
     keepalive_->start();
@@ -114,7 +127,7 @@ void RipAudio::onDatagram() {
         sock_->readDatagram(d.data(), d.size());
         if (d.size() <= 12) continue;               // header-only / stray
         ++pkts_;
-        if (selftest_) continue;                    // count only, no audio out
+        if (selftest_ || muted_) continue;          // count only, no audio out
 #ifdef TTC_RIP_QTMM
         if (!out_) {
             // Windows playback endpoint (AudioIo resamples 7013 → device

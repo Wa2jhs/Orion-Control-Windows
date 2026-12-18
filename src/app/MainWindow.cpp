@@ -1019,6 +1019,7 @@ MainWindow::MainWindow(QWidget* parent)
     audioPanel_ = new AudioPanel(this);
     setupEqUi();
     setupWsjtxUi();
+    setupSpeakerUi();
     qApp->installEventFilter(this);          // keyboard PTT (Right Ctrl / Pause)
 
     // Per-VFO volume + mute (the rows under the readouts). Sliding a muted
@@ -4258,6 +4259,7 @@ MainWindow::MainWindow(QWidget* parent)
     // not the receiver count — a single-receiver radio in remote mode still
     // drives power/mic/proc/tune.
     txBar_->setCatTxControlsEnabled(radio_->caps().catTxControls);
+    spkrBtn_->setEnabled(radio_->caps().remoteSpeaker);
     if (!radio_->caps().dualReceiver) {
         panel_->setReducedCatSet(true);
         volSl_[1]->setEnabled(false);              // one receiver: B has no audio

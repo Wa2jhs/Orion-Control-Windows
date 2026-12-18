@@ -36,7 +36,9 @@ public:
 
     // host = radio IPv4 (host byte order), cmdPort = UDP CMD port; the
     // audio stream lives on cmdPort+2. Returns false if the bind fails.
-    bool start(quint32 host, quint16 cmdPort, quint16 passcode);
+    // localCmdPort (tests only, TTC_OMNI_LOCALPORT): bind localCmdPort+2.
+    bool start(quint32 host, quint16 cmdPort, quint16 passcode,
+               quint16 localCmdPort = 0);
     void stop();
     bool active() const { return sock_ != nullptr; }
 
@@ -46,6 +48,12 @@ public:
     // (and the player); resume() re-enables RIP. The socket stays bound.
     void pause();
     void resume();
+
+    // Listening on the radio's own speaker instead (SPKR): no playback, and
+    // the radio is told to stop streaming — unless keyed, where a RIP-off
+    // *T would un-key the rig (pause() alone then; the radio drops RIP
+    // after 5 s by itself). resume() does nothing while muted.
+    void setMuted(bool muted, bool keyed);
 
     // Computer-side playback gain, applied to the samples in-process before
     // they reach pw-play. 0-100, 100 = unity; 0 = silence (mute).
@@ -65,6 +73,7 @@ private:
     quint64 pkts_ = 0;
     int volPct_ = 100;                   // playback gain (100 = unity)
     bool selftest_ = false;
+    bool muted_ = false;                 // SPKR: the radio's speaker, no RIP
 };
 
 } // namespace ttc

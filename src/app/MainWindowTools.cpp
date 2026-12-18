@@ -1295,6 +1295,35 @@ void MainWindow::setupEqUi() {
     });
 }
 
+// SPKR (Omni VII over Ethernet): lit = the radio's own speaker is on and the
+// computer's RIP stream is off; dark = the computer plays the stream and the
+// speaker is muted. Remembered (radio/remoteSpeaker) for the next connect;
+// the light follows the radio's own ?C2O answer.
+void MainWindow::setupSpeakerUi() {
+    auto* btn = new QToolButton(topStrip_);
+    btn->setText("SPKR");
+    btn->setCheckable(true);
+    btn->setFocusPolicy(Qt::NoFocus);
+    btn->setStyleSheet(QString(kSideBtnStyle));
+    btn->setToolTip("Omni VII over Ethernet: listen on the radio's own "
+                    "speaker (lit)\nor on the computer (dark). The A volume "
+                    "slider is the radio's AF either way.");
+    btn->setEnabled(false);                  // until an Ethernet Omni connects
+    topLay2_->addWidget(btn);
+    connect(btn, &QToolButton::toggled, this, [this](bool on) {
+        QSettings().setValue("radio/remoteSpeaker", on);
+        radio_->setRadioSpeaker(on);
+        statusBar()->showMessage(on ? "SPKR: the radio's speaker on, computer audio off"
+                                    : "SPKR: computer audio on, the radio's speaker muted",
+                                 6000);
+    });
+    connect(radio_, &RadioController::radioSpeakerReported, this, [btn](bool on) {
+        const QSignalBlocker b(btn);
+        btn->setChecked(on);
+    });
+    spkrBtn_ = btn;
+}
+
 void MainWindow::lightWhile(QToolButton* b, QMenu* m, std::function<bool()> on) {
     b->setCheckable(true);
     lights_.push_back({b, std::move(on)});

@@ -427,7 +427,8 @@ private:
     // Winlink (AUDIO ▾ → Winlink): Pat drives the rig through :4532; the
     // console watches Pat's session and hands it the SignaLink.
     void setupWinlinkUi(QMenu* menu);    // SDR ▾ → Winlink (Pat + ARDOP)
-    void setupEqUi();                    // EQ: the voice keyer EQ window
+    void setupEqUi();
+    void setupSpeakerUi();               // SPKR: Omni Ethernet speaker vs RIP                    // EQ: the voice keyer EQ window
     // Sidebar buttons that light while a feature is on (SPOTS, SDR, SKIM,
     // ROT): re-read on the 1 s UI tick and whenever their menu closes.
     void lightWhile(QToolButton* b, QMenu* m, std::function<bool()> on);
@@ -536,6 +537,7 @@ private:
     // Manual tune carrier (TUNE with the internal tuner disabled).
     bool tuning_      = false;
     bool radioTuning_ = false;                 // the radio's own TUNE (Omni Ethernet)
+    QToolButton* spkrBtn_ = nullptr;           // SPKR (setupSpeakerUi)
     bool tunerOn_     = false;                 // internal tuner enable, from polling
     int  lastTxPwr_   = 50;                    // radio's PWR, for restore after tune
     Mode preTuneMode_ = Mode::USB;

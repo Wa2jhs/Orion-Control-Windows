@@ -79,6 +79,7 @@ public:
     void setTunerEnabled(bool on) override;              // *C1P (REMOTE only)
     void startTune() override;                           // *C2A (REMOTE only)
     void setRadioTune(bool on) override;                 // TUNE: *C2A cycle, tuner out
+    void setRadioSpeaker(bool on) override;              // SPKR: *C2O + RIP off/on
     void queryTxPower() override;
     void queryTxAudio() override;
     void queryTxFilter() override;

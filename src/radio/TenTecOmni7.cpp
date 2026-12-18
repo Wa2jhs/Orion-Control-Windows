@@ -132,9 +132,13 @@ bool TenTecOmni7::open(const std::string& device) {
         // into the computer, level following the radio's AF volume.
         if (QSettings().value("radio/ripAudio", true).toBool()) {
             rip_ = new RipAudio(this);
-            rip_->start(netAddr_, netPort_, netPass_);
+            rip_->start(netAddr_, netPort_, netPass_, localPort);
             rip_->setVolume(QSettings().value("radio/ripVolume", 100).toInt());
         }
+        // SPKR (radio/remoteSpeaker): the operator listens on the radio's
+        // own speaker, so the computer's stream stays off.
+        const bool spkr = QSettings().value("radio/remoteSpeaker", false).toBool();
+        if (spkr && rip_) rip_->setMuted(true, false);
         // TX audio over Ethernet (TRIP) — created only when explicitly
         // enabled (default OFF); it streams solely while the rig is keyed,
         // driven from setPtt. No streaming happens here.
@@ -142,6 +146,7 @@ bool TenTecOmni7::open(const std::string& device) {
             trip_ = new TripAudio(this);
         caps_.catTxControls = true;    // REMOTE mode: power/mic/proc/tune live
         caps_.radioTune = true;        // TUNE = the radio's own *C2A cycle
+        caps_.remoteSpeaker = true;    // SPKR button
         send("?C1P");                  // tuner in/out, for TUNE's restore
         send("?C1N");                  // transmitter enable, TUNE's gate
         // Remote work: silence the radio's speaker (*C2O, ASCII digit —
@@ -151,8 +156,9 @@ bool TenTecOmni7::open(const std::string& device) {
         // radio/muteSpeakerRemote=false opts back into an audible speaker;
         // sent explicitly both ways so toggling the setting takes effect on
         // the next connect.
-        send(QSettings().value("radio/muteSpeakerRemote", true).toBool()
+        send(!spkr && QSettings().value("radio/muteSpeakerRemote", true).toBool()
                  ? QByteArray("*C2O1") : QByteArray("*C2O0"));
+        send("?C2O");                  // the SPKR button shows the radio's word
         return true;
     }
     return serial_.open(device, 57600, /*hwHandshake=*/true);
@@ -325,6 +331,16 @@ void TenTecOmni7::queryAntenna()          { send("?C1V"); }
 void TenTecOmni7::setTunerEnabled(bool o) { tunerIn_ = o ? 1 : 0; send(QByteArray("*C1P") + char(o ? 1 : 0)); }
 void TenTecOmni7::startTune()             { send("*C2A"); }
 void TenTecOmni7::queryTuner()            { send("?C2A"); }
+
+// SPKR: the radio's own speaker (*C2O0) with the computer's RIP stream off,
+// or the computer's stream with the speaker muted (*C2O1, ASCII digit as the
+// connect-time mute has always sent it). Read back with ?C2O.
+void TenTecOmni7::setRadioSpeaker(bool on) {
+    if (!udp_) return;
+    send(on ? QByteArray("*C2O0") : QByteArray("*C2O1"));
+    if (rip_) rip_->setMuted(on, pttOn_);
+    send("?C2O");
+}
 
 // ---- TUNE: the radio's own front-panel TUNE (live-proven 2026-12-17) --------
 // As Ten-Tec OnePlug (Main.frm cmdTune_Click) and the programmer's reference:
@@ -591,6 +607,11 @@ void TenTecOmni7::handleMsg(const QByteArray& m) {
                 if (v >= 0 && v <= 3) emit antennaReported(v);
             }
             else if (key == "C1N") txEnable_ = u8(3) & 0x01;   // as OnePlug
+            else if (key == "C2O") {               // speaker mute, ASCII or binary
+                int v = u8(3);
+                if (v == '0' || v == '1') v -= '0';
+                if (v == 0 || v == 1) emit radioSpeakerReported(v == 0);
+            }
             else if (key == "C1P") {
                 int v = u8(3);                     // binary, or an ASCII digit
                 if (v == '0' || v == '1') v -= '0';
