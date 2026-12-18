@@ -86,6 +86,11 @@ TenTecOmni7::TenTecOmni7(QObject* parent) : RadioController(parent) {
     connect(pttKeepalive_, &QTimer::timeout, this,
             [this] { send(QByteArray("*T\x04", 3) + txD0_); });
 
+    tuneKeyAlive_ = new QTimer(this);
+    tuneKeyAlive_->setInterval(2000);   // the radio drops TX after 5 s of silence
+    connect(tuneKeyAlive_, &QTimer::timeout, this,
+            [this] { sendAudioPort(QByteArray("*T\x0c\x03", 4)); });
+
     tunePoll_ = new QTimer(this);
     tunePoll_->setInterval(500);        // as OnePlug: watch the cycle's b1
     connect(tunePoll_, &QTimer::timeout, this, [this] { send("?C2A"); });
@@ -346,6 +351,44 @@ void TenTecOmni7::setRadioSpeaker(bool on) {
     // The A slider follows what is heard: show the new source's level.
     if (listeningOnComputer()) emit afVolumeReported(Rx::Main, ripVol_);
     else send("?U");
+}
+
+// TUNE carrier key over Ethernet, as Ten-Tec OnePlug keys: *T <d1> <d0> sent
+// three times to the radio's AUDIO port (CMD + 2). d1 = 0x0C: transmit (4) +
+// audio from the rig itself, no TRIP stream (8), RIP bit clear; d0 = 3.
+// Key-up *T 00 03. The earlier *T 04 00 to the command port never keyed the
+// radio (0 W, live). RIP is paused first: its keepalive (*T 01 02 on the same
+// port) would un-key us. The carrier itself comes from the mode the console
+// set (FM) at the drive it set (*C1X = the TUNE watts).
+void TenTecOmni7::sendAudioPort(const QByteArray& payload) {
+    if (trace_) {
+        fprintf(stderr, "[omni->audio]");
+        for (char c : payload) fprintf(stderr, " %02x", static_cast<unsigned char>(c));
+        fprintf(stderr, "\n");
+    }
+    QByteArray d;
+    d.append(char(netPass_ >> 8));
+    d.append(char(netPass_ & 0xff));
+    d.append(payload);
+    d.append('\r');
+    for (int i = 0; i < 3; ++i)                // OnePlug sends each *T 3 times
+        udp_->writeDatagram(d, QHostAddress(netAddr_), quint16(netPort_ + 2));
+}
+
+void TenTecOmni7::setTuneKey(bool on) {
+    if (!udp_) { setPtt(on); return; }
+    if (on) {
+        if (rip_) rip_->pause();
+        pttOn_ = true;
+        sendAudioPort(QByteArray("*T\x0c\x03", 4));
+        tuneKeyAlive_->start();
+    } else {
+        tuneKeyAlive_->stop();
+        sendAudioPort(QByteArray("*T\x00\x03", 4));
+        send(QByteArray("*T\x00\x00", 4));   // key-up on the command port too
+        pttOn_ = false;
+        if (rip_) rip_->resume();
+    }
 }
 
 // ---- TUNE: the radio's own front-panel TUNE (live-proven 2026-12-17) --------

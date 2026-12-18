@@ -71,7 +71,7 @@ void MainWindow::startManualTune() {
     if (txBar_->ampMode()) level = std::min(level, txBar_->ampLimit());
     radio_->setTxPower(level);
     if (rigMode_ != Mode::FM) radio_->setMode(Rx::Main, Mode::FM);
-    radio_->setPtt(true);
+    radio_->setTuneKey(true);
     tuneTimeout_->start();
     statusBar()->showMessage(
         QString("TUNE: %1 W carrier — click again to stop (auto-stop 15 s)").arg(level));
@@ -570,7 +570,7 @@ void MainWindow::stopManualTune() {
     if (!tuning_) return;
     tuning_ = false;
     tuneTimeout_->stop();
-    radio_->setPtt(false);                          // drop the carrier FIRST
+    radio_->setTuneKey(false);                      // drop the carrier FIRST
     if (preTuneMode_ != Mode::FM) applyMode(preTuneMode_);
     radio_->setTxPower(preTunePwr_);
     txBar_->showTxPower(preTunePwr_);

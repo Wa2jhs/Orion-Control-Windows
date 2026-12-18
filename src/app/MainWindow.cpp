@@ -2704,18 +2704,8 @@ MainWindow::MainWindow(QWidget* parent)
             txBar_->showTuneActive(false);         // momentary in this mode
             return;
         }
-        if (radio_->caps().radioTune) {
-            // Omni VII over Ethernet: the radio's own front-panel TUNE
-            // (*C2A, tuner out) at its own tune power. No mode change, no
-            // drive change, no PTT — the FM + *T carrier gave 0 W there.
-            radioTuning_ = true;
-            radio_->setRadioTune(true);
-            tuneTimeout_->start();                 // 15 s, as the driver's own
-            statusBar()->showMessage("TUNE: the radio's own tune carrier "
-                                     "(tuner out) — click again to stop "
-                                     "(auto-stop 15 s)");
-            return;
-        }
+        // Omni VII over Ethernet too: a carrier at the TUNE watts (FM, keyed
+        // as OnePlug keys — TenTecOmni7::setTuneKey), not the radio's own TUNE.
         startManualTune();
     });
     connect(radio_, &RadioController::radioTuneEnded, this,

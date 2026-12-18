@@ -100,6 +100,9 @@ public:
     // radio's tune power, no mode/drive/PTT from the console. on=false stops
     // it; radioTuneEnded() fires whenever the cycle is over, however it ended.
     virtual void setRadioTune(bool /*on*/) {}
+    // The TUNE carrier's key (manual tune / SWR sweep). PTT on most radios;
+    // the Omni over Ethernet keys the way Ten-Tec OnePlug does.
+    virtual void setTuneKey(bool on) { setPtt(on); }
     // SPKR: true = listen on the radio's own speaker (computer stream off),
     // false = the computer plays the stream and the speaker is muted.
     virtual void setRadioSpeaker(bool /*on*/) {}

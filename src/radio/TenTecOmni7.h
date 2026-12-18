@@ -80,6 +80,7 @@ public:
     void startTune() override;                           // *C2A (REMOTE only)
     void setRadioTune(bool on) override;                 // TUNE: *C2A cycle, tuner out
     void setRadioSpeaker(bool on) override;              // SPKR: *C2O + RIP off/on
+    void setTuneKey(bool on) override;                   // Ethernet: *T 0C 03, audio port
     void queryTxPower() override;
     void queryTxAudio() override;
     void queryTxFilter() override;
@@ -131,6 +132,8 @@ private:
     int tunerIn_ = -1;                                   // *C1P state, -1 unknown
     int txEnable_ = -1;                                  // *C1N state, -1 unknown
     bool pttOn_ = false;                                 // we keyed with *T
+    void sendAudioPort(const QByteArray& payload);       // *T frames as OnePlug
+    QTimer* tuneKeyAlive_ = nullptr;                     // re-key every 2 s
     bool spkr_ = false;                                  // SPKR: radio speaker, no RIP
     int ripVol_ = 100;                                   // computer volume for RIP
     bool listeningOnComputer() const { return rip_ && !spkr_; }
