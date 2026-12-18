@@ -35,6 +35,12 @@ OmniKeyer::OmniKeyer(RadioController* radio, QObject* parent)
     if (radio_)
         connect(radio_, &RadioController::cwBufferReported, this,
                 &OmniKeyer::onBuffer);
+    if (radio_)
+        connect(radio_, &RadioController::modeReported, this,
+                [this](Rx rx, Mode m) {
+                    if (rx == Rx::Main)
+                        cwMode_ = (m == Mode::CWU || m == Mode::CWL) ? 1 : 0;
+                });
 }
 
 bool OmniKeyer::open() {
@@ -75,6 +81,11 @@ void OmniKeyer::setSpeed(int wpm) {
 
 void OmniKeyer::send(const QString& text) {
     if (!open_) return;
+    if (cwMode_ == 0) {                  // the radio would swallow it silently
+        err_ = "the radio is not in CW mode — switch to CW to send";
+        emit errorOccurred(err_);
+        return;
+    }
     for (QChar c : text.toUpper())
         if (sendable(c)) pending_.enqueue(c);
     if (pending_.isEmpty()) return;

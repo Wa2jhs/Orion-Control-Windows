@@ -77,6 +77,10 @@ private:
     int lastInRadio_ = 0;
     int silentPolls_ = 0;                // queries that never came back
     int wpm_ = 20;
+    // The internal keyer sends only in CW: in SSB the radio takes the
+    // characters and keys nothing, which looked like "sending" with no RF
+    // (live-found 2026-12-18 on 3.626 LSB). Unknown until the first report.
+    int cwMode_ = -1;                    // -1 unknown, 0 not CW, 1 CW
     QString err_;
 };
 
