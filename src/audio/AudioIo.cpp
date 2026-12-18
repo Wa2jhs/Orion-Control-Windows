@@ -180,7 +180,7 @@ QStringList AudioCapture::inputDescriptions() {
     return out;
 }
 
-bool AudioCapture::start(const QString& deviceMatch, int rateHz) {
+bool AudioCapture::start(const QString& deviceMatch, int rateHz, int bufferMs) {
     stop();
     const QAudioDevice dev = matchInput(deviceMatch);
     if (dev.isNull()) {
@@ -229,7 +229,7 @@ bool AudioCapture::start(const QString& deviceMatch, int rateHz) {
     src_ = new QAudioSource(dev, fmt, this);
     // Small buffer: this feeds a live decoder/meter. ~80 ms at the device
     // rate keeps latency low without starving on scheduler hiccups.
-    src_->setBufferSize(fmt.bytesForDuration(80000));
+    src_->setBufferSize(fmt.bytesForDuration(qint64(std::clamp(bufferMs, 20, 2000)) * 1000));
     io_ = src_->start();
     if (!io_) {
         emit errorText(QStringLiteral("%1: capture failed to start")

@@ -30,7 +30,11 @@ public:
     State state() const { return state_; }
     // targetNode = PipeWire node name; empty = the system default device.
     bool record(const QString& wavPath, const QString& targetNode);
-    bool play(const QString& wavPath, const QString& targetNode);
+    // leadMs: silence played ahead of the clip (Windows only). A freshly
+    // opened device chain loses audio while it starts: through the virtual
+    // cable the first ~300 ms of a voice-keyer clip went out with two
+    // dropouts (measured 2026-12-18), so the Ethernet VK path asks for lead.
+    bool play(const QString& wavPath, const QString& targetNode, int leadMs = 0);
     void stop();                      // SIGINT so pw-cat finalizes the WAV header
 
     // First sink/source whose node name contains `match` (case-insensitive,

@@ -150,7 +150,7 @@ bool ClipDeck::record(const QString& wavPath, const QString& targetNode) {
     return true;
 }
 
-bool ClipDeck::play(const QString& wavPath, const QString& targetNode) {
+bool ClipDeck::play(const QString& wavPath, const QString& targetNode, int leadMs) {
     if (state_ != State::Idle) return false;
     playPcm_.clear();
     playPos_ = 0;
@@ -159,6 +159,8 @@ bool ClipDeck::play(const QString& wavPath, const QString& targetNode) {
         emit failed(QStringLiteral("not a 16-bit PCM WAV: %1").arg(wavPath));
         return false;
     }
+    if (leadMs > 0)
+        playPcm_.prepend(QByteArray(qsizetype(playRate_) * leadMs / 1000 * 2, '\0'));
     if (!out_) out_ = new AudioPlayback(this);
     if (!out_->start(targetNode, playRate_)) return false;
     if (!pump_) {
@@ -234,7 +236,7 @@ bool ClipDeck::record(const QString& wavPath, const QString& targetNode) {
     return launch("pw-record", args, State::Recording);
 }
 
-bool ClipDeck::play(const QString& wavPath, const QString& targetNode) {
+bool ClipDeck::play(const QString& wavPath, const QString& targetNode, int) {
     if (state_ != State::Idle) return false;
     QStringList args;
     if (!targetNode.isEmpty()) args << "-d" << targetNode;

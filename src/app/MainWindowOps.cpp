@@ -90,15 +90,33 @@ void MainWindow::dvrPlayOverAir(const QString& wav, int slot) {
         // monitor for this playback (TripAudio re-reads tripSource at every
         // key, so this is live); dvrStopped restores the operator's source.
         QSettings s;
+#ifdef Q_OS_WIN
+        // Windows has no TRIP_digital sink: the clip rides the same virtual
+        // cable as WSJT-X (play into the digital-receive device, stream from
+        // the digital-transmit one). That source also skips the mic's
+        // stream gain, which a normalized clip must not get. Without the
+        // cable set, keying would send dead air while the clip played on
+        // the PC speakers (found 2026-12-18 before the first try), so
+        // playVoiceSlot refuses until both are set.
+        const QString clipSink = s.value("radio/ripDigitalSink").toString().trimmed();
+        const QString clipSrc = s.value("radio/tripSourceDigital").toString().trimmed();
+#else
+        const QString clipSink = QStringLiteral("TRIP_digital");
+        const QString clipSrc = QStringLiteral("TRIP_digital.monitor");
+#endif
         dvrTripSrcSave_ = s.value("radio/tripSource").toString();
-        s.setValue("radio/tripSource", "TRIP_digital.monitor");
+        s.setValue("radio/tripSource", clipSrc);
         dvrAutoDig_ = false;                       // no line-in gain dance
         dvrTxPlayback_ = true;
-        radio_->setPtt(true);                      // TRIP starts on the monitor
+        radio_->setPtt(true);                      // TRIP starts on the source
         txBar_->showDvrPlaying(slot, true);
-        QTimer::singleShot(300, this, [this, wav] {
+        QTimer::singleShot(300, this, [this, wav, clipSink] {
             if (!dvrTxPlayback_) return;           // aborted while arming
-            dvr_->play(wav, QStringLiteral("TRIP_digital"));
+            if (!dvr_->play(wav, clipSink, 400)) { // device refused: never
+                statusBar()->showMessage(          // sit keyed on dead air
+                    "VK: could not open " + clipSink + " — un-keyed");
+                dvrStopped();
+            }
         });                                        // finished() -> dvrStopped
         return;
     }
@@ -110,8 +128,9 @@ void MainWindow::dvrPlayOverAir(const QString& wav, int slot) {
     txBar_->showDvrPlaying(slot, true);
     QTimer::singleShot(300, this, [this, wav] {
         if (!dvrTxPlayback_) return;               // aborted while arming
-        dvr_->play(wav, radioSink_);               // a start failure lands in
-    });                                            // finished() -> dvrStopped
+        if (!dvr_->play(wav, radioSink_))          // a refused device
+            dvrStopped();                          // un-keys at once
+    });                                            // else finished() -> dvrStopped
 }
 
 // The clip deck went idle — a take or playback ended on its own or by a
@@ -534,6 +553,16 @@ bool MainWindow::playVoiceSlot(int slot) {
                 "Digital) — the keyed radio takes the Ethernet stream");
             return false;
         }
+#ifdef Q_OS_WIN
+        const QSettings cs;
+        if (cs.value("radio/ripDigitalSink").toString().trimmed().isEmpty()
+            || cs.value("radio/tripSourceDigital").toString().trimmed().isEmpty()) {
+            statusBar()->showMessage(
+                "VK: set TX audio (remote) ▸ Digital transmit from and Digital "
+                "receive to (the virtual cable) — the clip goes out through it");
+            return false;
+        }
+#endif
     } else if (radioSink_.isEmpty()) {
         statusBar()->showMessage(
             "DVR: radio sound device (SignaLink) not found");

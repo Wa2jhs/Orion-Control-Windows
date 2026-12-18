@@ -87,7 +87,10 @@ bool TripAudio::start(quint32 host, quint16 cmdPort, const QString& source) {
         const int cap = kSampleRate * 2 / 2;     // 0.5 s of s16 mono
         if (acc_.size() > cap) acc_.remove(0, (acc_.size() - cap) & ~255);
     });
-    if (!cap_->start(source.trimmed(), kSampleRate)) {
+    // 500 ms queue: the 80 ms default overflowed whenever the GUI thread
+    // stalled (keying, repaints), and the lost audio went out as ~1% of
+    // short dropouts -- the "stutter" (measured on VK2, 2026-12-18).
+    if (!cap_->start(source.trimmed(), kSampleRate, 500)) {
         cap_->deleteLater();
         cap_ = nullptr;                          // no capture: keyed, but silent
     }

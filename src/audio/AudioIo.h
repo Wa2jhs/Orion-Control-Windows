@@ -72,7 +72,11 @@ public:
 
     // deviceMatch: case-insensitive substring of the input's description
     // ("USB AUDIO CODEC" finds the SignaLink); empty = system default.
-    bool start(const QString& deviceMatch, int rateHz);
+    // bufferMs: the capture queue. It holds what arrives while this
+    // thread is busy; a short one overflows and LOSES audio on a GUI
+    // stall. Reading drains it as data comes, so a longer one adds no
+    // delay in normal running.
+    bool start(const QString& deviceMatch, int rateHz, int bufferMs = 80);
     void stop();
     bool running() const { return src_ != nullptr; }
 
