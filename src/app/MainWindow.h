@@ -535,6 +535,7 @@ private:
 
     // Manual tune carrier (TUNE with the internal tuner disabled).
     bool tuning_      = false;
+    bool radioTuning_ = false;                 // the radio's own TUNE (Omni Ethernet)
     bool tunerOn_     = false;                 // internal tuner enable, from polling
     int  lastTxPwr_   = 50;                    // radio's PWR, for restore after tune
     Mode preTuneMode_ = Mode::USB;

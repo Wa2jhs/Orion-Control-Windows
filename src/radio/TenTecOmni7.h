@@ -78,6 +78,7 @@ public:
     void setTxRolloff(int hz) override;                  // *C1J 70-300 (REMOTE only)
     void setTunerEnabled(bool on) override;              // *C1P (REMOTE only)
     void startTune() override;                           // *C2A (REMOTE only)
+    void setRadioTune(bool on) override;                 // TUNE: *C2A cycle, tuner out
     void queryTxPower() override;
     void queryTxAudio() override;
     void queryTxFilter() override;
@@ -117,6 +118,17 @@ private:
     Mode modeA_ = Mode::LSB, modeB_ = Mode::LSB;         // *M sets both at once
     int nb_ = 0, nr_ = 0, an_ = 0;                       // *K sets all three
     char txD0_ = 0x00;                                   // *T d0: 8-bit TRIP bit while streaming
+    // TUNE = the radio's own front-panel TUNE cycle (see setRadioTune).
+    void onTuneBits(int bits);                           // a ?C2A reply
+    void endRadioTune(const QString& why);
+    QTimer* tunePoll_ = nullptr;                         // ?C2A every 500 ms
+    QTimer* tuneLimit_ = nullptr;                        // 15 s ceiling
+    bool tuneCycle_ = false;                             // our TUNE is running
+    bool tuneSeenTuning_ = false;                        // radio reported b1
+    bool tunerRestore_ = false;                          // put the tuner back in
+    int tuneBits_ = -1;                                  // last ?C2A reply, -1 none
+    int tunerIn_ = -1;                                   // *C1P state, -1 unknown
+    qint64 tuneStopSentMs_ = -1;                         // stop owed to a silent radio
     bool trace_ = false;
 };
 

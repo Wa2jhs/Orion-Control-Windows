@@ -560,6 +560,13 @@ bool MainWindow::stopVoicePlayback() {
 }
 
 void MainWindow::stopManualTune() {
+    if (radioTuning_) {                             // the radio's own TUNE
+        radioTuning_ = false;
+        tuneTimeout_->stop();
+        radio_->setRadioTune(false);                // radioTuneEnded follows
+        txBar_->showTuneActive(false);
+        return;
+    }
     if (!tuning_) return;
     tuning_ = false;
     tuneTimeout_->stop();
@@ -778,7 +785,7 @@ void MainWindow::showSwrMenu(const QPoint& globalPos) {
 }
 
 void MainWindow::startSwrSweep(bool wholeBand) {
-    if (swrSweeping_ || tuning_ || dvrTxPlayback_) {
+    if (swrSweeping_ || tuning_ || radioTuning_ || dvrTxPlayback_) {
         statusBar()->showMessage("SWR sweep: transmitter is busy", 5000);
         return;
     }

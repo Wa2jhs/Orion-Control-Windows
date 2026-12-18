@@ -27,6 +27,9 @@ struct CapabilityProfile {
     bool  catCwControls    = false;  // CW & keyer group (sidetone level/pitch,
                                      // QSK delay, envelope). Orion only.
     bool  catCwKeying      = false;  // can key CW over CAT ("/c"). Orion v3.
+    bool  radioTune        = false;  // TUNE = the radio's own front-panel
+                                     // TUNE cycle (setRadioTune). Omni VII
+                                     // over Ethernet (*C2A).
 };
 
 // Radio-agnostic control surface + report signals. Drivers override what
@@ -91,6 +94,10 @@ public:
     virtual void setMonitor(int) {}
     virtual void setTunerEnabled(bool) {}
     virtual void startTune() {}
+    // The radio's own TUNE (caps().radioTune): a plain carrier at the
+    // radio's tune power, no mode/drive/PTT from the console. on=false stops
+    // it; radioTuneEnded() fires whenever the cycle is over, however it ended.
+    virtual void setRadioTune(bool /*on*/) {}
     virtual void queryTxPower() {}
     virtual void queryTxAudio() {}
     virtual void queryTxFilter() {}
@@ -184,6 +191,7 @@ signals:
     void afVolumeReported(Rx rx, int pct);
     void audioRoutingReported(char left, char right, char speaker);
     void tunerReported(bool on);
+    void radioTuneEnded(const QString& why);  // setRadioTune cycle over
     void vfoAssignmentReported(char mainRx, char subRx, char tx);
     void antennaRoutingReported(char ant1, char ant2, char rxAnt);
     void antennaReported(int sel);           // Omni *C1V selection 0..3

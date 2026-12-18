@@ -2239,7 +2239,7 @@ MainWindow::MainWindow(QWidget* parent)
         // the console keyed it, or keying is predicted; the callback
         // panic still covers a paddle's first ~250 ms until the meter
         // confirms.
-        const bool tx = radioTx_ || tuning_ || dvrTxPlayback_ || predicted;
+        const bool tx = radioTx_ || tuning_ || radioTuning_ || dvrTxPlayback_ || predicted;
         if (tx) lastTxMs_ = now;
         if (!txMonAct_->isChecked()) {
             panicked_ = false;             // disabled = nothing slams; a
@@ -2703,8 +2703,27 @@ MainWindow::MainWindow(QWidget* parent)
             txBar_->showTuneActive(false);         // momentary in this mode
             return;
         }
+        if (radio_->caps().radioTune) {
+            // Omni VII over Ethernet: the radio's own front-panel TUNE
+            // (*C2A, tuner out) at its own tune power. No mode change, no
+            // drive change, no PTT — the FM + *T carrier gave 0 W there.
+            radioTuning_ = true;
+            radio_->setRadioTune(true);
+            tuneTimeout_->start();                 // 15 s, as the driver's own
+            statusBar()->showMessage("TUNE: the radio's own tune carrier "
+                                     "(tuner out) — click again to stop "
+                                     "(auto-stop 15 s)");
+            return;
+        }
         startManualTune();
     });
+    connect(radio_, &RadioController::radioTuneEnded, this,
+            [this](const QString& why) {
+                radioTuning_ = false;
+                tuneTimeout_->stop();
+                txBar_->showTuneActive(false);
+                statusBar()->showMessage(why, 6000);
+            });
     connect(txBar_, &TxBar::tuneContextRequested, this,
             &MainWindow::showSwrMenu);
     // MOX = manual voice transmit: key the rig in its current (SSB) mode so

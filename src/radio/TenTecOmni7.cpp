@@ -4,6 +4,7 @@
 #include "radio/RipAudio.h"
 #include "radio/TripAudio.h"
 
+#include <QDateTime>
 #include <QHostAddress>
 #include <QSettings>
 #include <QTimer>
@@ -84,6 +85,15 @@ TenTecOmni7::TenTecOmni7(QObject* parent) : RadioController(parent) {
     pttKeepalive_->setInterval(2000);   // radio drops TX after 5 s of silence
     connect(pttKeepalive_, &QTimer::timeout, this,
             [this] { send(QByteArray("*T\x04", 3) + txD0_); });
+
+    tunePoll_ = new QTimer(this);
+    tunePoll_->setInterval(500);        // as OnePlug: watch the cycle's b1
+    connect(tunePoll_, &QTimer::timeout, this, [this] { send("?C2A"); });
+    tuneLimit_ = new QTimer(this);
+    tuneLimit_->setSingleShot(true);
+    tuneLimit_->setInterval(15000);     // a TUNE carrier never outlives 15 s
+    connect(tuneLimit_, &QTimer::timeout, this,
+            [this] { endRadioTune(QStringLiteral("TUNE: 15 s limit, stopped")); });
 }
 
 bool TenTecOmni7::open(const std::string& device) {
@@ -102,7 +112,11 @@ bool TenTecOmni7::open(const std::string& device) {
         // Symmetric ports: the radio replies TO the CMD port, so we must own
         // it locally — an ephemeral source port gets silence (live-found
         // during bring-up; the One Plug audio streams work the same way).
-        if (!udp_->bind(QHostAddress::AnyIPv4, netPort_)) {
+        // TTC_OMNI_LOCALPORT (tests only): bind another local port, so a fake
+        // radio on loopback can own the CMD port beside a running console.
+        const quint16 localPort = qEnvironmentVariableIsSet("TTC_OMNI_LOCALPORT")
+            ? quint16(qEnvironmentVariableIntValue("TTC_OMNI_LOCALPORT")) : netPort_;
+        if (!udp_->bind(QHostAddress::AnyIPv4, localPort)) {
             delete udp_;
             udp_ = nullptr;
             return false;
@@ -127,6 +141,8 @@ bool TenTecOmni7::open(const std::string& device) {
         if (QSettings().value("radio/tripAudio", false).toBool())
             trip_ = new TripAudio(this);
         caps_.catTxControls = true;    // REMOTE mode: power/mic/proc/tune live
+        caps_.radioTune = true;        // TUNE = the radio's own *C2A cycle
+        send("?C1P");                  // tuner in/out, for TUNE's restore
         // Remote work: silence the radio's speaker (*C2O, ASCII digit —
         // muted-speaker note in the prog ref says headphones, and therefore
         // the AF chain feeding RIP, are unaffected). The AF slider can then
@@ -304,9 +320,72 @@ void TenTecOmni7::setTxEq(int db)         { send(QByteArray("*C1I") + char(clamp
 void TenTecOmni7::setTxRolloff(int hz)    { send(QByteArray("*C1J") + char(clampi((hz - 70) / 10, 0, 23))); }
 void TenTecOmni7::setAntenna(int sel)     { send(QByteArray("*C1V") + char(clampi(sel, 0, 3))); }
 void TenTecOmni7::queryAntenna()          { send("?C1V"); }
-void TenTecOmni7::setTunerEnabled(bool o) { send(QByteArray("*C1P") + char(o ? 1 : 0)); }
+void TenTecOmni7::setTunerEnabled(bool o) { tunerIn_ = o ? 1 : 0; send(QByteArray("*C1P") + char(o ? 1 : 0)); }
 void TenTecOmni7::startTune()             { send("*C2A"); }
 void TenTecOmni7::queryTuner()            { send("?C2A"); }
+
+// ---- TUNE: the radio's own front-panel TUNE (live-proven 2026-12-17) --------
+// As Ten-Tec OnePlug (Main.frm cmdTune_Click) and the programmer's reference:
+// *C2A starts the radio's tune cycle, *C2A again stops it; ?C2A answers
+// "C2A <b>": b0 tuner enabled, b1 tuning, b2 tuned. The radio makes the CW
+// carrier itself at its own tune power (~15 W; no command sets it), so the
+// console changes no mode or drive and sends no *T. The tuner is taken out
+// first (*C1P 0) for a plain carrier and put back afterwards. *C2A is sent to
+// stop ONLY when the last reply showed b1: a stop sent to an idle radio would
+// start a new cycle. The old FM + *T carrier gave 0 W on this radio.
+void TenTecOmni7::setRadioTune(bool on) {
+    if (!on) { endRadioTune(QString()); return; }
+    if (tuneCycle_ || !udp_) return;
+    tuneCycle_ = true;
+    tuneSeenTuning_ = false;
+    tuneBits_ = -1;
+    tuneStopSentMs_ = -1;
+    tunerRestore_ = (tunerIn_ == 1);
+    if (tunerIn_ != 0) send(QByteArray("*C1P") + char(0));   // tuner out
+    send("*C2A");                                             // radio's TUNE
+    send("?C2A");
+    tunePoll_->start();
+    tuneLimit_->start();
+}
+
+void TenTecOmni7::onTuneBits(int bits) {
+    tuneBits_ = bits;
+    const bool tuning = (bits & 0x02) != 0;
+    if (!tuneCycle_) {
+        // Our stop crossed a silent spell and the cycle still runs: stop it
+        // once more (only within 30 s of the stop we owed it).
+        if (tuning && tuneStopSentMs_ >= 0
+            && QDateTime::currentMSecsSinceEpoch() - tuneStopSentMs_ < 30000) {
+            send("*C2A");
+            tuneStopSentMs_ = -1;
+        }
+        return;
+    }
+    if (tuning) { tuneSeenTuning_ = true; return; }
+    if (tuneSeenTuning_)                       // the radio ended it itself
+        endRadioTune(QStringLiteral("TUNE: the radio ended the tune"));
+}
+
+void TenTecOmni7::endRadioTune(const QString& why) {
+    if (!tuneCycle_) return;
+    tuneCycle_ = false;
+    tunePoll_->stop();
+    tuneLimit_->stop();
+    if (tuneBits_ >= 0 && (tuneBits_ & 0x02)) {
+        send("*C2A");                          // radio is tuning: stop it
+        tuneStopSentMs_ = -1;
+    } else if (tuneBits_ < 0) {
+        tuneStopSentMs_ = QDateTime::currentMSecsSinceEpoch();   // never heard
+    }
+    if (tunerRestore_) send(QByteArray("*C1P") + char(1));   // tuner back in
+    tunerRestore_ = false;
+    send("?C2A");                              // read the state back
+    send("?C1P");
+    emit radioTuneEnded(why.isEmpty()
+        ? (tuneSeenTuning_ ? QStringLiteral("TUNE: stopped")
+                           : QStringLiteral("TUNE: stopped (the radio never reported tuning)"))
+        : why);
+}
 
 void TenTecOmni7::queryTxAudio() {
     send("?C1D");
@@ -492,7 +571,16 @@ void TenTecOmni7::handleMsg(const QByteArray& m) {
                 if (v >= '0' && v <= '3') v -= '0';
                 if (v >= 0 && v <= 3) emit antennaReported(v);
             }
-            else if (key == "C2A") emit tunerReported(u8(3) & 0x01);
+            else if (key == "C1P") {
+                int v = u8(3);                     // binary, or an ASCII digit
+                if (v == '0' || v == '1') v -= '0';
+                if (v == 0 || v == 1) tunerIn_ = v;
+            }
+            else if (key == "C2A") {
+                if (tunerIn_ < 0) tunerIn_ = u8(3) & 0x01;
+                emit tunerReported(u8(3) & 0x01);
+                onTuneBits(u8(3));
+            }
             return;
         }
         default:
