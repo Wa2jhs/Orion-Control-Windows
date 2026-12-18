@@ -43,7 +43,10 @@ public:
     // Build one TRIP datagram from little-endian s16 mono PCM (>=256 bytes;
     // exactly 128 samples are consumed). counter is advanced (wraps at 256).
     // Pure + static so the packet format is unit-testable without a radio.
-    static QByteArray packetize(quint8& counter, const char* s16le);
+    // gain scales the s16 before the 8-bit conversion (1 = none); peaks past
+    // ~-3 dBFS are soft-limited and every sample is rounded, not truncated.
+    static QByteArray packetize(quint8& counter, const char* s16le,
+                                float gain = 1.0f);
 
 private:
     void onCapture();
@@ -61,6 +64,15 @@ private:
     quint64 paced_ = 0;                  // packets emitted since start (pacing)
     quint64 pkts_ = 0;
     bool streaming_ = false;             // false = still filling the jitter buffer
+    // Test aid: TTC_TRIPDUMP=<base> records each keying as <base>-s16.wav
+    // (the capture before 8-bit conversion) and <base>-8bit.wav (exactly
+    // the samples sent to the radio), plus <base>.txt with the device
+    // format. Off unless the env var is set.
+    void dumpOpen();
+    void dumpClose();
+    QByteArray dumpS16_, dump8_;
+    QString dumpBase_;
+    float gain_ = 1.0f;                  // radio/tripGainDb, read at start()
     bool selftest_ = false;
 };
 

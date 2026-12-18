@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "radio/TripAudio.h"
 
+#include <QFile>
+#include <QSettings>
+
+#include <algorithm>
+#include <cmath>
 #include <QHostAddress>
 #include <QTimer>
 #include <QUdpSocket>
@@ -24,12 +29,27 @@ TripAudio::TripAudio(QObject* parent) : QObject(parent) {
 
 TripAudio::~TripAudio() { stop(); }
 
-QByteArray TripAudio::packetize(quint8& counter, const char* s16le) {
+// 8 bits leave no room to waste: the stream used to be the s16's high byte
+// as captured, and a computer mic at a normal Windows level peaked near
+// -16 dBFS with speech at -35 -- ~39 of the 256 levels, quantization noise
+// riding every word. Lowering the radio's line-in gain only made that
+// quieter ("still driven hard at 27"; measured 2026-12-18). So the stream
+// is brought up to the 8-bit range here (radio/tripGainDb, default +12 dB)
+// and the radio's line-in gain sets the drive, as it does for digital.
+QByteArray TripAudio::packetize(quint8& counter, const char* s16le, float gain) {
     QByteArray p;
     p.reserve(1 + 128);
     p.append(char(counter++));                   // wraps at 256
-    for (int i = 0; i < 128; ++i)
-        p.append(s16le[2 * i + 1]);              // high byte = signed 8-bit
+    const auto* s = reinterpret_cast<const uchar*>(s16le);
+    for (int i = 0; i < 128; ++i) {
+        const int16_t v = int16_t(s[2 * i] | (s[2 * i + 1] << 8));
+        float x = float(v) / 32768.0f * gain;
+        // Soft knee above 0.7 (-3 dBFS): transparent below, no hard
+        // 8-bit clipping on a loud syllable.
+        const float a = std::fabs(x);
+        if (a > 0.7f) x = std::copysign(0.7f + 0.3f * std::tanh((a - 0.7f) / 0.3f), x);
+        p.append(char(std::clamp(int(std::lround(x * 127.0f)), -127, 127)));
+    }
     return p;
 }
 
@@ -38,6 +58,16 @@ bool TripAudio::start(quint32 host, quint16 cmdPort, const QString& source) {
     host_ = host;
     audioPort_ = quint16(cmdPort + 4);
     counter_ = 0;
+    {
+        // Voice only. Digital audio (WSJT-X / fldigi through the cable) is
+        // already leveled by its program and a limiter would splatter it.
+        QSettings st;
+        const QString dig = st.value("radio/tripSourceDigital").toString().trimmed();
+        const bool digital = !dig.isEmpty() && source.trimmed() == dig;
+        gain_ = digital ? 1.0f
+                        : std::pow(10.0f, std::clamp(st.value("radio/tripGainDb", 12.0).toFloat(),
+                                                     -20.0f, 30.0f) / 20.0f);
+    }
     acc_.clear();
     pkts_ = 0;
     sock_ = new QUdpSocket(this);
@@ -61,6 +91,7 @@ bool TripAudio::start(quint32 host, quint16 cmdPort, const QString& source) {
         cap_->deleteLater();
         cap_ = nullptr;                          // no capture: keyed, but silent
     }
+    dumpOpen();
 #else
     rec_ = new QProcess(this);
     // Pulse-layer capture (parec -> raw s16 stdout), not pw-record:
@@ -118,6 +149,7 @@ void TripAudio::stop() {
         sock_->deleteLater();
         sock_ = nullptr;
     }
+    dumpClose();
     acc_.clear();
     if (selftest_)
         fprintf(stderr, "[trip] %llu audio pkts sent\n",
@@ -153,7 +185,11 @@ void TripAudio::drain() {
         quint64(ns * kSampleRate / (qint64(kSamplesPerPkt) * 1000000000LL));
     int guard = 0;                               // cap catch-up per tick
     while (paced_ < due && acc_.size() >= 256 && guard++ < 3) {
-        const QByteArray pkt = packetize(counter_, acc_.constData());
+        const QByteArray pkt = packetize(counter_, acc_.constData(), gain_);
+        if (!dumpBase_.isEmpty()) {
+            dumpS16_.append(acc_.constData(), 256);
+            dump8_.append(pkt.constData() + 1, 128);
+        }
         sock_->writeDatagram(pkt, QHostAddress(host_), audioPort_);
         acc_.remove(0, 256);
         ++paced_;
@@ -162,6 +198,58 @@ void TripAudio::drain() {
     // Underrun: behind schedule but the buffer's dry. Forfeit the missed
     // slots (accept a tiny gap) rather than bursting to catch up later.
     if (paced_ < due && acc_.size() < 256) paced_ = due;
+}
+
+static QByteArray wavHeader(int rate, int bits, qsizetype dataBytes) {
+    QByteArray h;
+    auto u32 = [&h](quint32 v) { for (int i = 0; i < 4; ++i) h.append(char(v >> (8 * i))); };
+    auto u16 = [&h](quint16 v) { h.append(char(v)); h.append(char(v >> 8)); };
+    const int bpf = bits / 8;
+    h += "RIFF"; u32(quint32(36 + dataBytes)); h += "WAVEfmt ";
+    u32(16); u16(1); u16(1); u32(quint32(rate)); u32(quint32(rate * bpf));
+    u16(quint16(bpf)); u16(quint16(bits));
+    h += "data"; u32(quint32(dataBytes));
+    return h;
+}
+
+void TripAudio::dumpOpen() {
+    dumpBase_ = qEnvironmentVariable("TTC_TRIPDUMP");
+    dumpS16_.clear();
+    dump8_.clear();
+    if (dumpBase_.isEmpty()) return;
+    QFile t(dumpBase_ + ".txt");
+    if (t.open(QIODevice::WriteOnly | QIODevice::Text)) {
+#ifdef TTC_TRIP_QTMM
+        if (cap_)
+            t.write(QString("device=%1\nrate=%2\nchannels=%3\nsampleFormat=%4\n")
+                        .arg(cap_->deviceDescription())
+                        .arg(cap_->deviceRate())
+                        .arg(cap_->deviceChannels())
+                        .arg(cap_->deviceSampleFormat())
+                        .toUtf8());
+        else
+            t.write("device=NONE (capture failed)\n");
+#endif
+    }
+}
+
+void TripAudio::dumpClose() {
+    if (dumpBase_.isEmpty() || dump8_.isEmpty()) { dumpBase_.clear(); return; }
+    QFile a(dumpBase_ + "-s16.wav");
+    if (a.open(QIODevice::WriteOnly)) {
+        a.write(wavHeader(kSampleRate, 16, dumpS16_.size()));
+        a.write(dumpS16_);
+    }
+    QByteArray u8 = dump8_;                      // WAV 8-bit is unsigned
+    for (char& c : u8) c = char(quint8(c) ^ 0x80);
+    QFile b(dumpBase_ + "-8bit.wav");
+    if (b.open(QIODevice::WriteOnly)) {
+        b.write(wavHeader(kSampleRate, 8, u8.size()));
+        b.write(u8);
+    }
+    dumpS16_.clear();
+    dump8_.clear();
+    dumpBase_.clear();
 }
 
 } // namespace ttc

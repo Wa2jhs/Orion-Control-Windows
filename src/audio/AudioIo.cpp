@@ -200,6 +200,31 @@ bool AudioCapture::start(const QString& deviceMatch, int rateHz) {
     resamp_.reset(srcRate_, dstRate_);
     carry_.clear();
     desc_ = dev.description();
+    aaTaps_.clear();
+    aaHist_.clear();
+    if (srcRate_ > dstRate_) {
+        // Windowed-sinc (Blackman), cutoff 0.45 x the new rate, transition
+        // ~0.1 x the new rate: flat through the voice band, down >70 dB by
+        // the new Nyquist. Length follows the ratio (~380 taps at 48k->7k).
+        constexpr double kPi = 3.14159265358979323846;
+        const double fc = 0.45 * dstRate_ / srcRate_;     // cycles/sample
+        int n = int(std::ceil(55.0 * srcRate_ / dstRate_)) | 1;
+        n = std::clamp(n, 31, 511);
+        aaTaps_.resize(size_t(n));
+        const int m = n / 2;
+        double sum = 0.0;
+        for (int i = 0; i < n; ++i) {
+            const int k = i - m;
+            const double sinc = k == 0 ? 2.0 * fc
+                                       : std::sin(2.0 * kPi * fc * k) / (kPi * k);
+            const double w = 0.42 - 0.5 * std::cos(2.0 * kPi * i / (n - 1))
+                             + 0.08 * std::cos(4.0 * kPi * i / (n - 1));
+            aaTaps_[size_t(i)] = float(sinc * w);
+            sum += sinc * w;
+        }
+        for (float& t : aaTaps_) t = float(t / sum);      // unity gain at DC
+        aaHist_.assign(size_t(n - 1), 0.0f);
+    }
 
     src_ = new QAudioSource(dev, fmt, this);
     // Small buffer: this feeds a live decoder/meter. ~80 ms at the device
@@ -239,6 +264,18 @@ void AudioCapture::onReadable() {
     monoBuf_.clear();
     toS16Mono(data.constData(), usable, f, monoBuf_);
     if (monoBuf_.empty()) return;
+    if (!aaTaps_.empty()) {
+        const size_t nt = aaTaps_.size();
+        aaHist_.reserve(aaHist_.size() + monoBuf_.size());
+        for (int16_t v : monoBuf_) aaHist_.push_back(float(v));
+        for (size_t o = 0; o < monoBuf_.size(); ++o) {
+            const float* x = aaHist_.data() + o;
+            float acc = 0.0f;
+            for (size_t t = 0; t < nt; ++t) acc += aaTaps_[t] * x[t];
+            monoBuf_[o] = int16_t(std::clamp(std::lround(acc), -32768L, 32767L));
+        }
+        aaHist_.erase(aaHist_.begin(), aaHist_.end() - long(nt - 1));
+    }
     outBuf_.clear();
     resamp_.process(monoBuf_.data(), monoBuf_.size(), outBuf_);
     if (outBuf_.empty()) return;

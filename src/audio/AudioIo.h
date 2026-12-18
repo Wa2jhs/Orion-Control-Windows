@@ -79,6 +79,10 @@ public:
     // Description of the device actually opened (after matching), for
     // status lines. Empty when stopped.
     QString deviceDescription() const { return desc_; }
+    // The format the device was actually opened in (before resampling).
+    int deviceRate() const { return srcRate_; }
+    int deviceChannels() const { return srcChannels_; }
+    int deviceSampleFormat() const { return srcSampleFmt_; }
 
     static QStringList inputDescriptions();
 
@@ -100,6 +104,12 @@ private:
     PcmResampler resamp_;
     std::vector<int16_t> monoBuf_;         // scratch: downmixed input
     std::vector<int16_t> outBuf_;          // scratch: resampled output
+    // Anti-alias low-pass, run at the device rate before resampling DOWN.
+    // The cubic resampler alone folds everything above the new Nyquist
+    // back into the voice band (48 kHz mic -> 7013 Hz TRIP: hiss, sibilance
+    // and room noise landed at 0-3.5 kHz as grit; live-found 2026-12-18).
+    std::vector<float> aaTaps_;            // empty = no filter (not downsampling)
+    std::vector<float> aaHist_;            // last taps-1 input samples
 };
 
 // Playback: write(s16le mono @ rateHz) → device.
