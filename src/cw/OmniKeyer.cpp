@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "cw/OmniKeyer.h"
+#include "cw/CwSidetone.h"
 #include "radio/RadioController.h"
 
 #include <QHash>
@@ -29,6 +30,7 @@ bool OmniKeyer::sendable(QChar c) {
 
 OmniKeyer::OmniKeyer(RadioController* radio, QObject* parent)
     : CwKeyer(parent), radio_(radio) {
+    tone_ = new CwSidetone(this);
     poll_ = new QTimer(this);
     poll_->setInterval(kPollMs);
     connect(poll_, &QTimer::timeout, this, &OmniKeyer::poll);
@@ -41,6 +43,9 @@ OmniKeyer::OmniKeyer(RadioController* radio, QObject* parent)
                     if (rx == Rx::Main)
                         cwMode_ = (m == Mode::CWU || m == Mode::CWL) ? 1 : 0;
                 });
+    if (radio_)
+        connect(radio_, &RadioController::cwSidetonePitchReported, this,
+                [this](int hz) { tone_->setPitch(hz); });
 }
 
 bool OmniKeyer::open() {
@@ -57,6 +62,8 @@ bool OmniKeyer::open() {
     // CwWindow asks before switching to this backend for that reason.
     radio_->setCwKeyerEnabled(true);
     radio_->setCwKeyerSpeed(wpm_);
+    tone_->setWpm(wpm_);
+    handed_.clear();
     open_ = true;
     err_.clear();
     idle_ = -1;                          // calibrate ?C2K before sending
@@ -76,6 +83,7 @@ void OmniKeyer::close() {
 
 void OmniKeyer::setSpeed(int wpm) {
     wpm_ = std::clamp(wpm, kCaps.wpmMin, kCaps.wpmMax);
+    tone_->setWpm(wpm_);
     if (open_ && radio_) radio_->setCwKeyerSpeed(wpm_);
 }
 
@@ -139,6 +147,10 @@ void OmniKeyer::onBuffer(int raw) {
     if (idle_ > 0 && raw > idle_) idle_ = raw;
     const int inRadio = idle_ > 0 ? std::max(0, idle_ - raw) : raw;
     lastInRadio_ = inRadio;
+    // The radio has started these: sound them, oldest first.
+    for (int n = startedSince(int(handed_.size()), unacked_, inRadio);
+         n > 0 && !handed_.isEmpty(); --n)
+        tone_->play(handed_.takeFirst());
     feed(inRadio + unacked_);
     if (pending_.isEmpty() && inRadio == 0 && unacked_ == 0) setBusy(false);
 }
@@ -147,13 +159,17 @@ void OmniKeyer::onBuffer(int raw) {
 void OmniKeyer::feed(int inRadio) {
     int room = kCushion - inRadio;
     while (room-- > 0 && !pending_.isEmpty()) {
-        radio_->sendCwChar(pending_.dequeue().toLatin1());
+        const QChar c = pending_.dequeue();
+        radio_->sendCwChar(c.toLatin1());
+        handed_.append(c);
         ++unacked_;
     }
 }
 
 void OmniKeyer::stop() {
     pending_.clear();
+    handed_.clear();
+    tone_->flush();
     // The reference documents no command that empties the radio's buffer;
     // dropping the keyer and bringing it straight back is the one lever
     // there is. Whether it cuts the characters already handed over is

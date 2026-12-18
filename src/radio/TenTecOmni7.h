@@ -145,7 +145,14 @@ private:
     void sendCwChar(char c) override;
     void setCwKeyerEnabled(bool on) override;
     void setCwKeyerSpeed(int wpm) override;
-    void queryCwBuffer() override;           // TRIP on: MIC slider = line-in gain
+    void queryCwBuffer() override;
+    // The CW window's RADIO — CW panel (REMOTE mode): *C1Q / *C1L / *C1M / *C1C.
+    void setCwSidetoneVol(int pct) override;
+    void setCwSidetonePitch(int hz) override;
+    void setCwQskDelay(int val) override;
+    void setCwAttackDecay(int ms) override;
+    void queryCw() override;
+    void queryCwPitch() override;           // TRIP on: MIC slider = line-in gain
     qint64 tuneStopSentMs_ = -1;                         // stop owed to a silent radio
     bool trace_ = false;
 };

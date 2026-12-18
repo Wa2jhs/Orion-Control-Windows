@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <QElapsedTimer>
+#include <algorithm>
 #include <QQueue>
 #include <QString>
 #include "cw/CwKeyer.h"
 
 class QTimer;
 
+#include <QList>
+
 namespace ttc {
 
 class RadioController;
+class CwSidetone;
 
 // Typed CW through the Omni VII's own keyer over Ethernet (REMOTE mode):
 // *C2K hands it one ASCII character at a time and the radio keys it with
@@ -58,6 +62,11 @@ public:
     static constexpr int kCushion = 6;
     // True for a character the Omni's table can send (prog ref p.57).
     static bool sendable(QChar c);
+    // Characters the radio has started since the last report: everything
+    // handed over before the query, less what it still holds.
+    static int startedSince(int handed, int unacked, int inRadio) {
+        return std::max(0, handed - unacked - inRadio);
+    }
 
 private:
     void poll();
@@ -81,6 +90,12 @@ private:
     // characters and keys nothing, which looked like "sending" with no RF
     // (live-found 2026-12-18 on 3.626 LSB). Unknown until the first report.
     int cwMode_ = -1;                    // -1 unknown, 0 not CW, 1 CW
+    // Characters handed to the radio and not yet started, oldest first.
+    // When ?C2K shows the radio holding fewer, the ones it took are
+    // sounded on the computer sidetone (the radio's own can't be heard
+    // over Ethernet).
+    QList<QChar> handed_;
+    CwSidetone* tone_ = nullptr;
     QString err_;
 };
 

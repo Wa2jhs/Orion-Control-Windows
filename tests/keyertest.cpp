@@ -3,6 +3,7 @@
 // without keying anything. The pacing IS the safety mechanism (the real
 // radio buffers and *TU cannot abort), so it deserves a test that runs
 // on every build rather than an on-air trial.
+#include "cw/CwSidetone.h"
 #include "cw/OmniKeyer.h"
 #include "cw/OrionKeyer.h"
 #include "radio/RadioController.h"
@@ -11,6 +12,7 @@
 #include <QElapsedTimer>
 #include <QTimer>
 #include <cstdio>
+#include <cstdlib>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -286,6 +288,35 @@ int main(int argc, char** argv) {
               "characters off the Omni's table are dropped, not sent");
         k.close();
         check(!r.keyerOn, "close() puts the internal keyer back off");
+    }
+
+    {
+        std::printf("\ncomputer sidetone for the Omni:\n");
+        const int rate = 24000, wpm = 20;
+        const double unitSamples = 1.2 / wpm * rate;     // 1440
+        qint64 total = 0;
+        for (QChar c : QStringLiteral("PARIS "))
+            total += CwSidetone::render(c, wpm, 600, rate, 0.5).size() / 2;
+        check(std::llabs(total - qint64(50 * unitSamples)) <= 6,
+              "PARIS plus its word gap is exactly 50 units");
+        const QByteArray e = CwSidetone::render(QLatin1Char('E'), wpm, 600, rate, 0.5);
+        check(e.size() / 2 == qint64(4 * unitSamples),
+              "E is one dit and a three-unit letter gap");
+        check(CwSidetone::render(QLatin1Char('~'), wpm, 600, rate, 0.5).isEmpty(),
+              "a character off the table makes no sound");
+        check(CwSidetone::pattern(QLatin1Char('>')) == "...-.-"
+                  && CwSidetone::pattern(QLatin1Char('(')) == "-.--.",
+              "SK and KN sound as the radio sends them");
+        int peak = 0;
+        for (int i = 0; i + 1 < e.size(); i += 2)
+            peak = std::max(peak, std::abs(int(qint16(quint8(e[i]) | (quint8(e[i + 1]) << 8)))));
+        check(peak > 15000 && peak < 17000, "the level follows the gain (0.5 of full scale)");
+        const int first = std::abs(int(qint16(quint8(e[0]) | (quint8(e[1]) << 8))));
+        check(first < 200, "the tone starts from silence (no click)");
+        check(OmniKeyer::startedSince(6, 2, 3) == 1,
+              "one started: six handed, two after the query, three still held");
+        check(OmniKeyer::startedSince(4, 4, 0) == 0,
+              "nothing counts as started before the radio has heard of it");
     }
 
     std::printf("\n%s\n", failures ? "FAILURES" : "all passed");

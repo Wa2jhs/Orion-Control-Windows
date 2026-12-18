@@ -158,6 +158,7 @@ bool TenTecOmni7::open(const std::string& device) {
         caps_.remoteSpeaker = true;    // SPKR button
         caps_.catCwKeying = true;      // typed CW: *C2K into the internal keyer
         caps_.catCwBuffer = true;      // ?C2K reports its type-ahead buffer
+        caps_.catCwControls = true;    // sidetone/QSK/envelope (*C1Q/L/M/C)
         send("?C2F");                  // keyer mode A/B, kept when we enable it
         send("?C1P");                  // tuner in/out, for TUNE's restore
         send("?C1N");                  // transmitter enable, TUNE's gate
@@ -405,6 +406,34 @@ void TenTecOmni7::setCwKeyerSpeed(int wpm) {
 }
 
 void TenTecOmni7::queryCwBuffer() { if (udp_) send("?C2K"); }
+
+// RADIO — CW panel (prog ref Rev 1.009 quick list p.12, envelope p.30).
+// Sidetone volume *C1Q 0..0x7f; sidetone pitch *C1L in 10 Hz steps
+// (0..1270 Hz); QSK delay *C1M 0 = full break-in .. 0x7f ~ 1 s; rise/fall
+// *C1C 0..7 = 3..10 ms.
+void TenTecOmni7::setCwSidetoneVol(int pct) {
+    if (udp_) send(QByteArray("*C1Q") + char(clampi(pct, 0, 100) * 127 / 100));
+}
+void TenTecOmni7::setCwSidetonePitch(int hz) {
+    if (udp_) send(QByteArray("*C1L") + char(clampi((hz + 5) / 10, 30, 120)));
+}
+void TenTecOmni7::setCwQskDelay(int val) {
+    if (udp_) send(QByteArray("*C1M") + char(clampi(val, 0, 100) * 127 / 100));
+}
+void TenTecOmni7::setCwAttackDecay(int ms) {
+    if (udp_) send(QByteArray("*C1C") + char(clampi(ms, 3, 10) - 3));
+}
+void TenTecOmni7::queryCw() {
+    if (!udp_) return;
+    send("?C1Q");
+    send("?C1L");
+    send("?C1M");
+    send("?C1C");
+    send("?C2L");
+    send("?C2G");
+    send("?C2F");
+}
+void TenTecOmni7::queryCwPitch() { if (udp_) send("?C1L"); }
 
 void TenTecOmni7::startTune()             { send("*C2A"); }
 void TenTecOmni7::queryTuner()            { send("?C2A"); }
@@ -760,6 +789,11 @@ void TenTecOmni7::handleMsg(const QByteArray& m) {
                 emit cwKeyerEnabledReported(c2f_ & 0x04);
             }
             else if (key == "C2L") emit cwKeyerSpeedReported(u8(3) * 63 / 127);
+            else if (key == "C2G") emit cwKeyerWeightReported(u8(3) * 50 / 127);
+            else if (key == "C1Q") emit cwSidetoneVolReported(u8(3) * 100 / 127);
+            else if (key == "C1L") emit cwSidetonePitchReported(u8(3) * 10);
+            else if (key == "C1M") emit cwQskDelayReported(u8(3) * 100 / 127);
+            else if (key == "C1C") emit cwAttackDecayReported(clampi(u8(3), 0, 7) + 3);
             else if (key == "C2A") {
                 if (tunerIn_ < 0) tunerIn_ = u8(3) & 0x01;
                 emit tunerReported(u8(3) & 0x01);
