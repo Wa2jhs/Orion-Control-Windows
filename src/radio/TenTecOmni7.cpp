@@ -133,11 +133,13 @@ bool TenTecOmni7::open(const std::string& device) {
         if (QSettings().value("radio/ripAudio", true).toBool()) {
             rip_ = new RipAudio(this);
             rip_->start(netAddr_, netPort_, netPass_, localPort);
-            rip_->setVolume(QSettings().value("radio/ripVolume", 100).toInt());
+            ripVol_ = QSettings().value("radio/ripVolume", 100).toInt();
+            rip_->setVolume(ripVol_);
         }
         // SPKR (radio/remoteSpeaker): the operator listens on the radio's
         // own speaker, so the computer's stream stays off.
         const bool spkr = QSettings().value("radio/remoteSpeaker", false).toBool();
+        spkr_ = spkr;
         if (spkr && rip_) rip_->setMuted(true, false);
         // TX audio over Ethernet (TRIP) — created only when explicitly
         // enabled (default OFF); it streams solely while the rig is keyed,
@@ -339,7 +341,11 @@ void TenTecOmni7::setRadioSpeaker(bool on) {
     if (!udp_) return;
     send(on ? QByteArray("*C2O0") : QByteArray("*C2O1"));
     if (rip_) rip_->setMuted(on, pttOn_);
+    spkr_ = on;
     send("?C2O");
+    // The A slider follows what is heard: show the new source's level.
+    if (listeningOnComputer()) emit afVolumeReported(Rx::Main, ripVol_);
+    else send("?U");
 }
 
 // ---- TUNE: the radio's own front-panel TUNE (live-proven 2026-12-17) --------
@@ -433,11 +439,23 @@ void TenTecOmni7::queryTxAudio() {
 
 void TenTecOmni7::setAfVolume(Rx rx, int pct) {
     if (rx != Rx::Main) return;        // single receiver
+    // Over Ethernet, A is the volume of what is being heard: the computer's
+    // RIP playback (the radio's AF does not change the RIP level — operator,
+    // 2026-12-17), or the radio's AF when SPKR has the speaker on.
+    if (listeningOnComputer()) {
+        ripVol_ = clampi(pct, 0, 100);
+        rip_->setVolume(ripVol_);
+        if (ripVol_ > 0)               // a MUTE (0) is not the level to keep
+            QSettings().setValue("radio/ripVolume", ripVol_);
+        return;
+    }
     send(QByteArray("*U") + char(clampi(pct, 0, 100) * 127 / 100));
 }
 
 void TenTecOmni7::queryAfVolume(Rx rx) {
-    if (rx == Rx::Main) send("?U");
+    if (rx != Rx::Main) return;
+    if (listeningOnComputer()) emit afVolumeReported(Rx::Main, ripVol_);
+    else send("?U");
 }
 
 void TenTecOmni7::setRipVolume(int pct) {
@@ -557,6 +575,7 @@ void TenTecOmni7::handleMsg(const QByteArray& m) {
             return;
         case 'U':
             if (m.size() < 2) return;
+            if (listeningOnComputer()) return;   // A is the computer's level
             emit afVolumeReported(Rx::Main, u8(1) * 100 / 127);
             return;
         case 'K':

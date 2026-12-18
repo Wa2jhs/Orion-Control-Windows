@@ -131,6 +131,9 @@ private:
     int tunerIn_ = -1;                                   // *C1P state, -1 unknown
     int txEnable_ = -1;                                  // *C1N state, -1 unknown
     bool pttOn_ = false;                                 // we keyed with *T
+    bool spkr_ = false;                                  // SPKR: radio speaker, no RIP
+    int ripVol_ = 100;                                   // computer volume for RIP
+    bool listeningOnComputer() const { return rip_ && !spkr_; }
     qint64 tuneStopSentMs_ = -1;                         // stop owed to a silent radio
     bool trace_ = false;
 };
