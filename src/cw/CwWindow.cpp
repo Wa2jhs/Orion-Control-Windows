@@ -631,8 +631,13 @@ CwWindow::CwWindow(RadioController* radio, QWidget* parent)
         if (word_->isChecked()) {
             const int sp = t.lastIndexOf(' ');
             if (sp < 0) return;
-            const QString out = substitute(t.left(sp + 1));
-            if (!out.simplified().isEmpty()) {
+            // The expander trims, which took the word gap with it: "678 "
+            // went out as "678" and the next word ran into it (on air
+            // 2026-12-18, 678 678 heard as 678 78). Put it back.
+            QString out = substitute(t.left(sp + 1));
+            if (!out.isEmpty()) {
+                out = gapAfterBusy(out) + QLatin1Char(' ');
+                lastEndedGap_ = true;
                 emit txImminent();
                 openKeyer();
                 keyer_->send(out);
@@ -1078,6 +1083,8 @@ void CwWindow::applyKeyerChoice() {
     }
     else                      keyer_ = new NullKeyer(this);
     keyerKind_ = want;
+    keyerBusy_ = false;
+    lastEndedGap_ = true;
     wireKeyer();
     applyKeyerCaps();
 }
@@ -1097,8 +1104,10 @@ void CwWindow::wireKeyer() {
         line_->clear();
         updateStatus("paddle break-in");
     });
-    connect(keyer_, &CwKeyer::busyChanged, this,
-            [this](bool) { updateStatus(); });
+    connect(keyer_, &CwKeyer::busyChanged, this, [this](bool b) {
+        keyerBusy_ = b;
+        updateStatus();
+    });
     connect(keyer_, &CwKeyer::errorOccurred, this,
             [this](const QString& e) { updateStatus(e); });
 }
@@ -1307,9 +1316,21 @@ QString CwWindow::sendText(const QString& t) {
     if (!hisCall_.isEmpty() && out.contains(hisCall_)) announceHisCall();
     emit txImminent();
     openKeyer();
-    keyer_->send(out);
+    const QString keyed = gapAfterBusy(out);
+    lastEndedGap_ = keyed.endsWith(QLatin1Char(' '));
+    keyer_->send(keyed);
     sentView_->setText(out.right(60));
     return QString();
+}
+
+// A line or macro handed over while the previous one is still being keyed
+// would join it letter-to-letter (the expander trims every send), so it
+// starts with a word gap. One sent after the keyer has gone quiet starts
+// at once, with no extra wait.
+QString CwWindow::gapAfterBusy(QString out) {
+    if (keyerBusy_ && !lastEndedGap_ && !out.startsWith(QLatin1Char(' ')))
+        out.prepend(QLatin1Char(' '));
+    return out;
 }
 
 void CwWindow::editMemory(int i) {

@@ -161,6 +161,7 @@ private:
     CwMacroFields macroFields() const;
     QString substitute(QString t) const;    // plain-language fields
     QString sendText(const QString& t);     // returns the empty field name
+    QString gapAfterBusy(QString out);      // word gap after a send still going
     void editMemory(int i);
     void migrateFkeys();                    // CW1-4 texts -> F1-F12, ONCE
     QString fkeySpec(int i) const;          // "label|text", i = 0..7
@@ -227,6 +228,8 @@ private:
     QString myCall_, hisCall_;
     QString pushedCall_;                 // last call handed to cqrlog
     int prevLen_ = 0;                    // live-mode: chars already streamed
+    bool keyerBusy_ = false;             // the keyer is still sending
+    bool lastEndedGap_ = true;           // the last send ended in a space
 };
 
 } // namespace ttc
