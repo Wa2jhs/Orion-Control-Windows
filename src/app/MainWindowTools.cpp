@@ -1312,6 +1312,7 @@ void MainWindow::setupSpeakerUi() {
     btn->setEnabled(false);                  // until an Ethernet Omni connects
     topLay2_->addWidget(btn);
     connect(btn, &QToolButton::toggled, this, [this](bool on) {
+        ft8SpkrOverride_ = false;            // the operator's choice stands
         QSettings().setValue("radio/remoteSpeaker", on);
         radio_->setRadioSpeaker(on);
         statusBar()->showMessage(on ? "SPKR: the radio's speaker on, computer audio off"
@@ -1331,6 +1332,23 @@ void MainWindow::setupSpeakerUi() {
     });
     connect(radio_, &RadioController::rxAudioPcm, this,
             [this](const QByteArray& p, int r) { if (audioSrc_) audioSrc_->feedPcm(p, r); });
+}
+
+// FT8 over Ethernet: WSJT-X listens on the SignaLink, which hears nothing
+// while the Omni's speaker is muted (SPKR dark). FT8 on turns the speaker on
+// for it; FT8 off (button, or WSJT-X closing) puts back the operator's SPKR
+// choice — unless he pressed SPKR himself in the meantime.
+void MainWindow::ft8Speaker(bool on) {
+    if (on) {
+        if (!radio_->caps().remoteSpeaker || !rxViaStream_) return;
+        ft8SpkrOverride_ = true;
+        radio_->setRadioSpeaker(true);
+        statusBar()->showMessage("FT8: the radio's speaker on, so WSJT-X hears "
+                                 "the radio through the SignaLink", 8000);
+    } else if (ft8SpkrOverride_) {
+        ft8SpkrOverride_ = false;
+        radio_->setRadioSpeaker(QSettings().value("radio/remoteSpeaker", false).toBool());
+    }
 }
 
 void MainWindow::lightWhile(QToolButton* b, QMenu* m, std::function<bool()> on) {
@@ -3055,6 +3073,7 @@ void MainWindow::setupWsjtxUi() {
                 again->start();
             }
             panel_->showFt8(false);
+            ft8Speaker(false);
             if (wsjtxOwnsDig_) {                    // only the DIG FT8 turned on
                 wsjtxOwnsDig_ = false;
                 if (digital_ && !winlinkActive_) setDigitalMode(false);
@@ -3071,6 +3090,7 @@ void MainWindow::setupWsjtxUi() {
             wsjtxOwnsDig_ = true;
             setDigitalMode(true);
         }
+        ft8Speaker(true);
         // Say so if WSJT-X comes up but its reports never reach us: the
         // light and DIG no longer need them, the FT8 logging still does.
         QTimer::singleShot(45000, this, [this] {
@@ -3128,10 +3148,12 @@ void MainWindow::onWsjtxState(bool alive, bool transmitting) {
         if (liveMic_) setLiveMic(false);
         wsjtxOwnsDig_ = true;
         setDigitalMode(true);
+        ft8Speaker(true);
         statusBar()->showMessage("WSJT-X is running — DIG on (the SignaLink is its)", 6000);
     } else if (alive && liveMic_) {
         setLiveMic(false);
     } else if (!alive && wsjtxOwnsDig_) {
+        ft8Speaker(false);
         wsjtxOwnsDig_ = false;
         if (digital_ && !winlinkActive_) setDigitalMode(false);
         statusBar()->showMessage("WSJT-X closed — DIG off", 6000);

@@ -298,6 +298,11 @@ void TenTecOmni7::queryDspLevels(Rx) { send("?K"); }
 // ---- transmitter ------------------------------------------------------------
 
 void TenTecOmni7::setPtt(bool on) {
+    // Over Ethernet with no TX audio stream (WSJT-X / fldigi through the
+    // SignaLink, MOX on the radio's own mic): key the way OnePlug does —
+    // the *T 04 00 below, on the command port, never keys this radio (0 W
+    // on air). setTuneKey's frame carries "audio from the rig itself".
+    if (udp_ && !trip_) { setTuneKey(on); return; }
     pttOn_ = on;
     if (on) {
         // RIP must pause first: its keepalive sends *T with the TX bit clear
