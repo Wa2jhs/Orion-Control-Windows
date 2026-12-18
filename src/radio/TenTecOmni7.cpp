@@ -4,6 +4,7 @@
 #include "radio/RipAudio.h"
 #include "radio/TripAudio.h"
 
+#include <QFile>
 #include <QDateTime>
 #include <QHostAddress>
 #include <QSettings>
@@ -385,6 +386,12 @@ void TenTecOmni7::setTunerEnabled(bool o) { tunerIn_ = o ? 1 : 0; send(QByteArra
 void TenTecOmni7::sendCwChar(char c) {
     if (!udp_) return;
     const QByteArray cmd = QByteArray("*C2K") + char(++cwCount_) + c;
+    if (qEnvironmentVariableIsSet("TTC_CWLOG")) {
+        QFile f(qEnvironmentVariable("TTC_CWLOG"));
+        if (f.open(QIODevice::Append | QIODevice::Text))
+            f.write(QString("             *C2K count=0x%1 char='%2'\n")
+                        .arg(cwCount_, 2, 16, QLatin1Char('0')).arg(QLatin1Char(c)).toUtf8());
+    }
     send(cmd);
     send(cmd);
 }

@@ -56,10 +56,14 @@ public:
                                5, 63,
                                "+ AR   > SK   = BT   ( KN   < AA   * AS"};
 
-    // Characters the radio may hold at once (of its 16). At 25 wpm that is
-    // ~2-3 s of overhang after STOP, and ~6x the feed loop's latency of
-    // cushion against running dry between letters.
-    static constexpr int kCushion = 6;
+    // Characters the radio may hold at once (of its 20). The radio takes a
+    // character out of the buffer the moment it starts keying it (measured
+    // 2026-12-18: buffer readings step at each letter's start, gaps match
+    // 19 wpm), and the feed loop answers in 60-100 ms, so three is ample
+    // even at 40 wpm (an E is 120 ms). It is also what STOP cannot recall:
+    // switching the keyer off and on does NOT clear the radio's buffer
+    // (on air: six went out after STOP with a cushion of six).
+    static constexpr int kCushion = 3;
     // True for a character the Omni's table can send (prog ref p.57).
     static bool sendable(QChar c);
     // Characters the radio has started since the last report: everything

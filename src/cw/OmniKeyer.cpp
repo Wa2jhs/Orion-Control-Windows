@@ -3,6 +3,8 @@
 #include "cw/CwSidetone.h"
 #include "radio/RadioController.h"
 
+#include <QDateTime>
+#include <QFile>
 #include <QHash>
 #include <QTimer>
 #include <algorithm>
@@ -10,6 +12,15 @@
 namespace ttc {
 
 namespace {
+// Test aid: TTC_CWLOG=<file> appends every hand-over, buffer reading and
+// sidetone character with a millisecond clock. Off unless set.
+void cwlog(const QString& line) {
+    static const QString path = qEnvironmentVariable("TTC_CWLOG");
+    if (path.isEmpty()) return;
+    QFile f(path);
+    if (f.open(QIODevice::Append | QIODevice::Text))
+        f.write((QDateTime::currentDateTime().toString("HH:mm:ss.zzz ") + line + "\n").toUtf8());
+}
 constexpr int kPollMs = 60;              // ?C2K cadence while sending
 constexpr int kLostMs = 400;             // an unanswered query is given up
 constexpr int kDeadPolls = 10;           // ...and this many in a row = error
@@ -88,6 +99,7 @@ void OmniKeyer::setSpeed(int wpm) {
 }
 
 void OmniKeyer::send(const QString& text) {
+    cwlog(QString("send(\"%1\") open=%2 mode=%3").arg(text).arg(open_).arg(cwMode_));
     if (!open_) return;
     if (cwMode_ == 0) {                  // the radio would swallow it silently
         err_ = "the radio is not in CW mode — switch to CW to send";
@@ -147,10 +159,17 @@ void OmniKeyer::onBuffer(int raw) {
     if (idle_ > 0 && raw > idle_) idle_ = raw;
     const int inRadio = idle_ > 0 ? std::max(0, idle_ - raw) : raw;
     lastInRadio_ = inRadio;
+    cwlog(QString("?C2K raw=%1 idle=%2 inRadio=%3 handed=%4 unacked=%5 pending=%6")
+              .arg(raw).arg(idle_).arg(inRadio).arg(handed_.size()).arg(unacked_)
+              .arg(pending_.size()));
     // The radio has started these: sound them, oldest first.
     for (int n = startedSince(int(handed_.size()), unacked_, inRadio);
          n > 0 && !handed_.isEmpty(); --n)
-        tone_->play(handed_.takeFirst());
+    {
+        const QChar t = handed_.takeFirst();
+        cwlog(QString("  tone '%1'").arg(t));
+        tone_->play(t);
+    }
     feed(inRadio + unacked_);
     if (pending_.isEmpty() && inRadio == 0 && unacked_ == 0) setBusy(false);
 }
@@ -161,23 +180,21 @@ void OmniKeyer::feed(int inRadio) {
     while (room-- > 0 && !pending_.isEmpty()) {
         const QChar c = pending_.dequeue();
         radio_->sendCwChar(c.toLatin1());
+        cwlog(QString("  hand '%1'").arg(c));
         handed_.append(c);
         ++unacked_;
     }
 }
 
 void OmniKeyer::stop() {
+    cwlog(QString("stop() pending=%1 handed=%2").arg(pending_.size()).arg(handed_.size()));
     pending_.clear();
     handed_.clear();
     tone_->flush();
-    // The reference documents no command that empties the radio's buffer;
-    // dropping the keyer and bringing it straight back is the one lever
-    // there is. Whether it cuts the characters already handed over is
-    // for the air to say -- the cushion caps the overhang either way.
-    if (open_ && radio_ && busy_) {
-        radio_->setCwKeyerEnabled(false);
-        radio_->setCwKeyerEnabled(true);
-    }
+    // Nothing empties the radio's own buffer: the reference documents no
+    // command for it, and dropping the keyer and bringing it straight back
+    // was tried on the air and did not (2026-12-18). What it already holds
+    // -- at most kCushion characters -- still goes out.
     setBusy(false);
 }
 
