@@ -138,6 +138,7 @@ private:
     bool spkr_ = false;                                  // SPKR: radio speaker, no RIP
     int ripVol_ = 100;                                   // computer volume for RIP
     bool listeningOnComputer() const { return rip_ && !spkr_; }
+    bool micViaStream() const;           // TRIP on: MIC slider = line-in gain
     qint64 tuneStopSentMs_ = -1;                         // stop owed to a silent radio
     bool trace_ = false;
 };

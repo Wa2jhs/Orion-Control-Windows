@@ -348,8 +348,18 @@ void TenTecOmni7::setPtt(bool on) {
 
 void TenTecOmni7::setTxPower(int pct)     { send(QByteArray("*C1X") + char(clampi(pct, 0, 100) * 127 / 100)); }
 void TenTecOmni7::queryTxPower()          { send("?C1X"); }
-void TenTecOmni7::setMicGain(int pct)     { send(QByteArray("*C1D") + char(clampi(pct, 0, 100) * 127 / 100)); }
-void TenTecOmni7::queryMicGain()          { send("?C1D"); }
+// Over Ethernet with TX audio streamed (TRIP), the radio sets the level of
+// the streamed audio with its LINE-IN gain (*C1E), not its mic gain — live
+// 2026-12-18: the computer mic went silent after FT8 handed back "mic 47,
+// line-in 0", and came back with line-in 100 / mic 0. So the MIC slider
+// drives line-in there, and shows it.
+bool TenTecOmni7::micViaStream() const {
+    return udp_ && QSettings().value("radio/tripAudio", false).toBool();
+}
+void TenTecOmni7::setMicGain(int pct) {
+    send(QByteArray(micViaStream() ? "*C1E" : "*C1D") + char(clampi(pct, 0, 100) * 127 / 100));
+}
+void TenTecOmni7::queryMicGain()          { send(micViaStream() ? "?C1E" : "?C1D"); }
 void TenTecOmni7::setSpeechProc(int l)    { send(QByteArray("*C1F") + char(clampi(l, 0, 9) * 127 / 9)); }
 void TenTecOmni7::querySpeechProc()       { send("?C1F"); }
 void TenTecOmni7::setAuxInputGain(int p)  { send(QByteArray("*C1E") + char(clampi(p, 0, 100) * 127 / 100)); }
@@ -680,9 +690,12 @@ void TenTecOmni7::handleMsg(const QByteArray& m) {
             if (m.size() < 4) return;
             const QByteArray key = m.left(3);
             if (key == "C1X") emit txPowerReported(u8(3) * 100 / 127);
-            else if (key == "C1D") emit micGainReported(u8(3) * 100 / 127);
+            else if (key == "C1D") { if (!micViaStream()) emit micGainReported(u8(3) * 100 / 127); }
             else if (key == "C1F") emit speechProcReported(u8(3) * 9 / 127);
-            else if (key == "C1E") emit auxInputGainReported(u8(3) * 100 / 127);
+            else if (key == "C1E") {
+                emit auxInputGainReported(u8(3) * 100 / 127);
+                if (micViaStream()) emit micGainReported(u8(3) * 100 / 127);
+            }
             else if (key == "C1W") emit monitorReported(u8(3) * 100 / 127);
             else if (key == "C1O") { if (u8(3) < kTxFiltCount) emit txFilterReported(kTxFilt[u8(3)]); }
             else if (key == "C1I") emit txEqReported(u8(3) * 40 / 127 - 20);
