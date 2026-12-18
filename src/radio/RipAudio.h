@@ -73,6 +73,7 @@ private:
     QTimer* keepalive_ = nullptr;
     QProcess* player_ = nullptr;
     AudioPlayback* out_ = nullptr;         // Windows playback endpoint
+    QString sink_;                         // radio/ripSink out_ was opened on
     quint32 host_ = 0;
     quint16 audioPort_ = 0;
     quint16 passcode_ = 0;

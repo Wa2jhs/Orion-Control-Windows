@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "app/MainWindow.h"
 #include "audio/LiveVoice.h"
+#if defined(Q_OS_WIN) && defined(HAVE_QTMULTIMEDIA)
+#include <QAudioDevice>
+#include <QMediaDevices>
+#endif
 #include "ui/SdrRxDialog.h"
 #include "ui/FreeDvWindow.h"
 #include "ui/TuneDialogs.h"
@@ -1811,8 +1815,8 @@ MainWindow::MainWindow(QWidget* parent)
         // audio (keying alone = dead air over Ethernet). Mic / Digital pick
         // the capture node from settings (station-specific, seeded in the
         // conf) so no PipeWire node names live in the binary. tripSource is
-        // read live on each key; enabling from Off needs a relaunch (the
-        // stream object is built at connect).
+        // read live on each key, and so is on/off (the driver builds the
+        // stream object on the first key that wants it).
         auto* txMenu = sdrMenu->addMenu("TX audio (remote)");
         auto* txGroup = new QActionGroup(this);
         txGroup->setExclusive(true);
@@ -1839,22 +1843,70 @@ MainWindow::MainWindow(QWidget* parent)
                     if (!t.srcKey) {
                         s.setValue("radio/tripAudio", false);
                         statusBar()->showMessage(
-                            "TX audio: off — restart to apply", 6000);
+                            "TX audio: off (live next key)", 6000);
                         return;
                     }
                     const QString node = s.value(t.srcKey).toString();
                     s.setValue("radio/tripSource", node);
-                    const bool wasOn = s.value("radio/tripAudio", false).toBool();
                     s.setValue("radio/tripAudio", true);
                     statusBar()->showMessage(
                         QString("TX audio: %1%2")
                             .arg(QString(t.label).section("  ", 0, 0))
-                            .arg(wasOn ? " (live next key)"
-                                       : " — restart to enable"),
+                            .arg(" (live next key)"),
                         6000);
                 });
             }
         }
+#if defined(Q_OS_WIN) && defined(HAVE_QTMULTIMEDIA)
+        // Windows has no station conf to seed device names from, so pick them
+        // here: which computer input "Microphone" streams to the radio, and
+        // which output the radio's receive stream (SPKR dark) plays on.
+        // Empty = Windows' default device. Both take effect live.
+        {
+            txMenu->addSeparator();
+            auto fillDevices = [this](QMenu* m, bool inputs, const char* key) {
+                m->clear();
+                auto* g = new QActionGroup(m);
+                g->setExclusive(true);
+                const QString cur = QSettings().value(key).toString();
+                QStringList names{QString()};
+                for (const QAudioDevice& d : inputs ? QMediaDevices::audioInputs()
+                                                    : QMediaDevices::audioOutputs())
+                    names << d.description();
+                for (const QString& n : names) {
+                    auto* a = g->addAction(m->addAction(
+                        n.isEmpty() ? QStringLiteral("Windows default") : n));
+                    a->setCheckable(true);
+                    a->setChecked(n == cur);
+                    connect(a, &QAction::triggered, this, [this, n, key, inputs] {
+                        QSettings s;
+                        if (inputs) {
+                            // Follow the Microphone choice if it is the live one.
+                            if (s.value("radio/tripAudio", false).toBool()
+                                && s.value("radio/tripSource").toString()
+                                       == s.value(key).toString())
+                                s.setValue("radio/tripSource", n);
+                        }
+                        s.setValue(key, n);
+                        statusBar()->showMessage(
+                            QString("%1: %2").arg(inputs ? "Microphone" : "Receive audio",
+                                                  n.isEmpty() ? "Windows default" : n),
+                            6000);
+                    });
+                }
+            };
+            auto* micMenu = txMenu->addMenu("Microphone device");
+            auto* rxMenu  = txMenu->addMenu("Receive audio plays on");
+            connect(micMenu, &QMenu::aboutToShow, this, [micMenu, fillDevices] {
+                fillDevices(micMenu, true, "radio/tripSourceMic");
+            });
+            connect(rxMenu, &QMenu::aboutToShow, this, [rxMenu, fillDevices] {
+                fillDevices(rxMenu, false, "radio/ripSink");
+            });
+            micMenu->addAction("…")->setEnabled(false);   // filled on open
+            rxMenu->addAction("…")->setEnabled(false);
+        }
+#endif
         // TX audio shaping — Omni VII REMOTE-only DSP the front panel can't
         // reach while remote (and the Orion doesn't have at all): the *C1I
         // TX equalizer tilt (-20 dB "high pitched" .. 0 flat .. +20 dB

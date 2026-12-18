@@ -133,6 +133,7 @@ private:
     int txEnable_ = -1;                                  // *C1N state, -1 unknown
     bool pttOn_ = false;                                 // we keyed with *T
     void sendAudioPort(const QByteArray& payload);       // *T frames as OnePlug
+    char keyD1_ = 0x0C;                                  // OnePlug *T d1: 0C rig audio, 04 TRIP stream
     QTimer* tuneKeyAlive_ = nullptr;                     // re-key every 2 s
     bool spkr_ = false;                                  // SPKR: radio speaker, no RIP
     int ripVol_ = 100;                                   // computer volume for RIP

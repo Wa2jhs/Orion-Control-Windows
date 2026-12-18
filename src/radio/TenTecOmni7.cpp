@@ -89,7 +89,7 @@ TenTecOmni7::TenTecOmni7(QObject* parent) : RadioController(parent) {
     tuneKeyAlive_ = new QTimer(this);
     tuneKeyAlive_->setInterval(2000);   // the radio drops TX after 5 s of silence
     connect(tuneKeyAlive_, &QTimer::timeout, this,
-            [this] { sendAudioPort(QByteArray("*T\x0c\x03", 4)); });
+            [this] { sendAudioPort(QByteArray("*T") + keyD1_ + char(0x03)); });
 
     tunePoll_ = new QTimer(this);
     tunePoll_->setInterval(500);        // as OnePlug: watch the cycle's b1
@@ -302,7 +302,26 @@ void TenTecOmni7::setPtt(bool on) {
     // SignaLink, MOX on the radio's own mic): key the way OnePlug does —
     // the *T 04 00 below, on the command port, never keys this radio (0 W
     // on air). setTuneKey's frame carries "audio from the rig itself".
-    if (udp_ && !trip_) { setTuneKey(on); return; }
+    // With TX audio on (SDR > TX audio (remote) > Microphone/Digital) the
+    // same OnePlug key goes out with the "audio from the rig itself" bit
+    // (0x08) clear, so the radio takes the TRIP stream instead of its own
+    // jacks. The setting is read on every key, so the menu works live.
+    if (udp_) {
+        const bool tripOn = QSettings().value("radio/tripAudio", false).toBool();
+        if (tripOn && !trip_) trip_ = new TripAudio(this);
+        if (on) {
+            keyD1_ = tripOn ? char(0x04) : char(0x0C);
+            setTuneKey(true);
+            if (tripOn)
+                trip_->start(netAddr_, netPort_,
+                             QSettings().value("radio/tripSource").toString());
+        } else {
+            if (trip_) trip_->stop();          // stop streaming before un-keying
+            setTuneKey(false);
+            keyD1_ = char(0x0C);
+        }
+        return;
+    }
     pttOn_ = on;
     if (on) {
         // RIP must pause first: its keepalive sends *T with the TX bit clear
@@ -388,7 +407,7 @@ void TenTecOmni7::setTuneKey(bool on) {
     if (on) {
         if (rip_) rip_->pause();
         pttOn_ = true;
-        sendAudioPort(QByteArray("*T\x0c\x03", 4));
+        sendAudioPort(QByteArray("*T") + keyD1_ + char(0x03));
         tuneKeyAlive_->start();
     } else {
         tuneKeyAlive_->stop();

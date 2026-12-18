@@ -141,13 +141,22 @@ void RipAudio::onDatagram() {
         }
         if (selftest_) continue;                    // count only, no audio out
 #ifdef TTC_RIP_QTMM
+        // The output picker (SDR > TX audio (remote) > Receive audio plays
+        // on) changes radio/ripSink live: look again about once a second and
+        // reopen on the new device.
+        if (out_ && (pkts_ & 63) == 0
+            && QSettings().value("radio/ripSink").toString().trimmed() != sink_) {
+            out_->stop();
+            out_->deleteLater();
+            out_ = nullptr;
+        }
         if (!out_) {
             // Windows playback endpoint (AudioIo resamples 7013 → device
-            // rate). radio/ripSink matches the output's description here.
+            // rate). radio/ripSink matches the output's description here;
+            // empty = Windows' default playback device.
+            sink_ = QSettings().value("radio/ripSink").toString().trimmed();
             out_ = new AudioPlayback(this);
-            if (!out_->start(
-                    QSettings().value("radio/ripSink").toString().trimmed(),
-                    7013)) {
+            if (!out_->start(sink_, 7013)) {
                 out_->deleteLater();
                 out_ = nullptr;
                 return;                              // no audio out: count only
