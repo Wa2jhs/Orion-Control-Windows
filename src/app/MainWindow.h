@@ -540,6 +540,14 @@ private:
     QToolButton* spkrBtn_ = nullptr;           // SPKR (setupSpeakerUi)
     bool rxViaStream_ = false;                 // decoders hear the Omni's RIP
     bool ft8SpkrOverride_ = false;             // FT8 turned the radio speaker on
+    // Remote digital (Omni Ethernet): the receive stream also plays, at
+    // unity, on a device WSJT-X/fldigi record from (radio/ripDigitalSink),
+    // and CAT PTT streams radio/tripSourceDigital instead of the mic.
+    QString digSink_;                          // empty = no digital receive out
+    QObject* digOut_ = nullptr;                // AudioPlayback (Windows)
+    QString digOutDev_;                        // the device digOut_ opened
+    QString pttSrcSave_;                       // tripSource while CAT keys
+    bool pttDigSwap_ = false;
     void ft8Speaker(bool on);                  // ...and gives it back
     bool tunerOn_     = false;                 // internal tuner enable, from polling
     int  lastTxPwr_   = 50;                    // radio's PWR, for restore after tune

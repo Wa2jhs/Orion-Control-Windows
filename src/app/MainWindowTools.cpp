@@ -4,6 +4,9 @@
 // function here (and a one-line call there) — buttons go on topLay2_,
 // never the first deck, or the window minimum outgrows the screen.
 #include "app/MainWindow.h"
+#if defined(Q_OS_WIN) && defined(HAVE_QTMULTIMEDIA)
+#include "audio/AudioIo.h"
+#endif
 #include <QAbstractSpinBox>
 #include <QAbstractSlider>
 #include <QAbstractItemView>
@@ -1330,8 +1333,34 @@ void MainWindow::setupSpeakerUi() {
         rxViaStream_ = on;
         if (audioSrc_) audioSrc_->setFeed(on);
     });
+    digSink_ = QSettings().value("radio/ripDigitalSink").toString().trimmed();
     connect(radio_, &RadioController::rxAudioPcm, this,
-            [this](const QByteArray& p, int r) { if (audioSrc_) audioSrc_->feedPcm(p, r); });
+            [this](const QByteArray& p, int r) {
+        if (audioSrc_) audioSrc_->feedPcm(p, r);
+#if defined(Q_OS_WIN) && defined(HAVE_QTMULTIMEDIA)
+        // The same stream, unity gain, into the device WSJT-X/fldigi record
+        // from (normally a virtual cable). Follows the menu live.
+        auto* out = static_cast<AudioPlayback*>(digOut_);
+        if (out && digOutDev_ != digSink_) {
+            out->stop();
+            out->deleteLater();
+            digOut_ = out = nullptr;
+        }
+        if (digSink_.isEmpty()) return;
+        if (!out) {
+            out = new AudioPlayback(this);
+            if (!out->start(digSink_, r, 300)) {
+                out->deleteLater();
+                digSink_.clear();                // don't retry every packet
+                statusBar()->showMessage("Digital receive: that device would not open", 6000);
+                return;
+            }
+            digOut_ = out;
+            digOutDev_ = digSink_;
+        }
+        out->write(p);
+#endif
+    });
 }
 
 // FT8 over Ethernet: WSJT-X listens on the SignaLink, which hears nothing
@@ -1341,6 +1370,9 @@ void MainWindow::setupSpeakerUi() {
 void MainWindow::ft8Speaker(bool on) {
     if (on) {
         if (!radio_->caps().remoteSpeaker || !rxViaStream_) return;
+        // Remote digital: WSJT-X hears the stream on its own device, so the
+        // radio speaker (which would stop the stream) stays as it is.
+        if (!digSink_.isEmpty()) return;
         ft8SpkrOverride_ = true;
         radio_->setRadioSpeaker(true);
         statusBar()->showMessage("FT8: the radio's speaker on, so WSJT-X hears "
@@ -3101,18 +3133,24 @@ void MainWindow::setupWsjtxUi() {
                                      "UDP Server 224.0.0.1 port 2237", 15000);
         });
         QStringList started, missing;
-        const auto launch = [&](const QString& exe, const QString& name, qint64 pid) {
+        const auto launch = [&](const QString& exe, const QString& name, qint64 pid,
+                                const QStringList& args) {
             if (pid) { raisePid(pid); return; }
             // Started in its own folder (Windows programs expect that).
             if (exe.isEmpty()
-                || !QProcess::startDetached(exe, {}, QFileInfo(exe).absolutePath())) {
+                || !QProcess::startDetached(exe, args, QFileInfo(exe).absolutePath())) {
                 missing << name;
                 return;
             }
             started << name;
         };
-        launch(wsjtxExe(), "WSJT-X", wsPid);
-        launch(gridTrackerLauncher(), "GridTracker", gtPid);
+        // Remote (Omni over Ethernet, digital receive device set): WSJT-X's
+        // own "Omni-Remote" settings — virtual-cable audio — so the local
+        // SignaLink configuration stays as it is.
+        const bool remoteDig = radioDevUsed_.startsWith("udp:") && !digSink_.isEmpty();
+        launch(wsjtxExe(), "WSJT-X", wsPid,
+               remoteDig ? QStringList{"--rig-name", "Omni-Remote"} : QStringList{});
+        launch(gridTrackerLauncher(), "GridTracker", gtPid, {});
         QString msg = started.isEmpty() ? QStringLiteral("FT8 on: WSJT-X and GridTracker to the front, DIG on"
                                                          " (press again to turn FT8 off)")
                                         : "FT8 on: starting " + started.join(" + ") + ", DIG on";

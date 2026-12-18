@@ -1874,37 +1874,56 @@ MainWindow::MainWindow(QWidget* parent)
                                                     : QMediaDevices::audioOutputs())
                     names << d.description();
                 for (const QString& n : names) {
+                    const bool offWhenEmpty = !qstrcmp(key, "radio/ripDigitalSink")
+                                              || !qstrcmp(key, "radio/tripSourceDigital");
                     auto* a = g->addAction(m->addAction(
-                        n.isEmpty() ? QStringLiteral("Windows default") : n));
+                        n.isEmpty() ? (offWhenEmpty ? QStringLiteral("Not set")
+                                                    : QStringLiteral("Windows default"))
+                                    : n));
                     a->setCheckable(true);
                     a->setChecked(n == cur);
                     connect(a, &QAction::triggered, this, [this, n, key, inputs] {
                         QSettings s;
                         if (inputs) {
-                            // Follow the Microphone choice if it is the live one.
+                            // Follow the TX audio choice if this device is the
+                            // live one (and not shared with the other input).
+                            const char* other = !qstrcmp(key, "radio/tripSourceMic")
+                                ? "radio/tripSourceDigital" : "radio/tripSourceMic";
+                            const QString old = s.value(key).toString();
                             if (s.value("radio/tripAudio", false).toBool()
-                                && s.value("radio/tripSource").toString()
-                                       == s.value(key).toString())
+                                && s.value("radio/tripSource").toString() == old
+                                && s.value(other).toString() != old)
                                 s.setValue("radio/tripSource", n);
                         }
                         s.setValue(key, n);
+                        if (!qstrcmp(key, "radio/ripDigitalSink")) digSink_ = n;
                         statusBar()->showMessage(
-                            QString("%1: %2").arg(inputs ? "Microphone" : "Receive audio",
-                                                  n.isEmpty() ? "Windows default" : n),
+                            QString("%1: %2").arg(QString::fromLatin1(key).section('/', 1),
+                                                  n.isEmpty() ? "default / off" : n),
                             6000);
                     });
                 }
             };
             auto* micMenu = txMenu->addMenu("Microphone device");
             auto* rxMenu  = txMenu->addMenu("Receive audio plays on");
-            connect(micMenu, &QMenu::aboutToShow, this, [micMenu, fillDevices] {
-                fillDevices(micMenu, true, "radio/tripSourceMic");
-            });
-            connect(rxMenu, &QMenu::aboutToShow, this, [rxMenu, fillDevices] {
-                fillDevices(rxMenu, false, "radio/ripSink");
-            });
-            micMenu->addAction("…")->setEnabled(false);   // filled on open
-            rxMenu->addAction("…")->setEnabled(false);
+            txMenu->addSeparator();
+            auto* digTxMenu = txMenu->addMenu("Digital transmit from  (WSJT-X output)");
+            auto* digRxMenu = txMenu->addMenu("Digital receive to  (WSJT-X input)");
+            const struct { QMenu* m; bool in; const char* key; } pickers[] = {
+                {micMenu, true, "radio/tripSourceMic"},
+                {rxMenu, false, "radio/ripSink"},
+                {digTxMenu, true, "radio/tripSourceDigital"},
+                {digRxMenu, false, "radio/ripDigitalSink"},
+            };
+            for (const auto& pk : pickers) {
+                QMenu* m = pk.m;
+                const bool in = pk.in;
+                const char* key = pk.key;
+                connect(m, &QMenu::aboutToShow, this, [m, in, key, fillDevices] {
+                    fillDevices(m, in, key);
+                });
+                m->addAction("…")->setEnabled(false);      // filled on open
+            }
         }
 #endif
         // TX audio shaping — Omni VII REMOTE-only DSP the front panel can't
@@ -3070,8 +3089,24 @@ MainWindow::MainWindow(QWidget* parent)
 
     // rigctld PTT (WSJT-X / fldigi keying through :4532). The 't' reply
     // tracks the radio's true T/R state via the metering replies.
-    connect(&rigctld_, &RigctldServer::pttRequested, this,
-            [this](bool on) { radio_->setPtt(on); });
+    // Over Ethernet with TX audio on, CAT keying streams the Digital device
+    // (WSJT-X's output) rather than the mic MOX uses; the mic choice comes
+    // back at un-key, the same swap the DVR makes.
+    connect(&rigctld_, &RigctldServer::pttRequested, this, [this](bool on) {
+        QSettings s;
+        const QString dig = s.value("radio/tripSourceDigital").toString();
+        if (on && !pttDigSwap_ && radioDevUsed_.startsWith("udp:")
+            && s.value("radio/tripAudio", false).toBool() && !dig.isEmpty()) {
+            pttSrcSave_ = s.value("radio/tripSource").toString();
+            s.setValue("radio/tripSource", dig);
+            pttDigSwap_ = true;
+        }
+        radio_->setPtt(on);
+        if (!on && pttDigSwap_) {
+            s.setValue("radio/tripSource", pttSrcSave_);
+            pttDigSwap_ = false;
+        }
+    });
     // Reports from either receiver land in its cache; the panel shows
     // whichever one the MAIN | SUB toggle points at.
     connect(radio_, &RadioController::agcReported, this, [this](Rx rx, char a) {
