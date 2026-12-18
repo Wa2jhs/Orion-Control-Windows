@@ -538,6 +538,7 @@ private:
     bool tuning_      = false;
     bool radioTuning_ = false;                 // the radio's own TUNE (Omni Ethernet)
     QToolButton* spkrBtn_ = nullptr;           // SPKR (setupSpeakerUi)
+    bool rxViaStream_ = false;                 // decoders hear the Omni's RIP
     bool tunerOn_     = false;                 // internal tuner enable, from polling
     int  lastTxPwr_   = 50;                    // radio's PWR, for restore after tune
     Mode preTuneMode_ = Mode::USB;

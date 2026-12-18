@@ -140,12 +140,14 @@ bool TenTecOmni7::open(const std::string& device) {
             rip_->start(netAddr_, netPort_, netPass_, localPort);
             ripVol_ = QSettings().value("radio/ripVolume", 100).toInt();
             rip_->setVolume(ripVol_);
+            rip_->setTap([this](const QByteArray& p, int r) { emit rxAudioPcm(p, r); });
         }
         // SPKR (radio/remoteSpeaker): the operator listens on the radio's
         // own speaker, so the computer's stream stays off.
         const bool spkr = QSettings().value("radio/remoteSpeaker", false).toBool();
         spkr_ = spkr;
         if (spkr && rip_) rip_->setMuted(true, false);
+        QTimer::singleShot(0, this, [this] { emit rxAudioViaStream(listeningOnComputer()); });
         // TX audio over Ethernet (TRIP) — created only when explicitly
         // enabled (default OFF); it streams solely while the rig is keyed,
         // driven from setPtt. No streaming happens here.
@@ -347,6 +349,7 @@ void TenTecOmni7::setRadioSpeaker(bool on) {
     send(on ? QByteArray("*C2O0") : QByteArray("*C2O1"));
     if (rip_) rip_->setMuted(on, pttOn_);
     spkr_ = on;
+    emit rxAudioViaStream(listeningOnComputer());
     send("?C2O");
     // The A slider follows what is heard: show the new source's level.
     if (listeningOnComputer()) emit afVolumeReported(Rx::Main, ripVol_);

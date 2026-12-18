@@ -1164,6 +1164,7 @@ void MainWindow::ensureCwWindow() {
         audioDec_ = new CwDecoder(48000.0, double(pitch), this);
         audioSrc_ = new AudioCwSource(audioDec_, this);
         audioSrc_->setTargetPitch(pitch);   // never notch the target
+        audioSrc_->setFeed(rxViaStream_);   // Omni RIP with the speaker muted
         ensureTuneModel();
         connect(audioDec_, &CwDecoder::textDecoded,
                 cwWin_, &CwWindow::appendRx, Qt::QueuedConnection);
@@ -1322,6 +1323,14 @@ void MainWindow::setupSpeakerUi() {
         btn->setChecked(on);
     });
     spkrBtn_ = btn;
+    // The radio ear (CW reader, RTTY, tune bar) follows the same choice:
+    // speaker muted = the SignaLink hears nothing, so it takes the stream.
+    connect(radio_, &RadioController::rxAudioViaStream, this, [this](bool on) {
+        rxViaStream_ = on;
+        if (audioSrc_) audioSrc_->setFeed(on);
+    });
+    connect(radio_, &RadioController::rxAudioPcm, this,
+            [this](const QByteArray& p, int r) { if (audioSrc_) audioSrc_->feedPcm(p, r); });
 }
 
 void MainWindow::lightWhile(QToolButton* b, QMenu* m, std::function<bool()> on) {

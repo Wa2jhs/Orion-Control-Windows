@@ -201,6 +201,10 @@ signals:
     void tunerReported(bool on);
     void radioTuneEnded(const QString& why);  // setRadioTune cycle over
     void radioSpeakerReported(bool on);        // radio's speaker audible
+    // The radio's receive audio arrives over the network (Omni RIP) and the
+    // speaker is muted: decoders must take rxAudioPcm, not the sound card.
+    void rxAudioViaStream(bool on);
+    void rxAudioPcm(const QByteArray& s16, int rateHz);
     void vfoAssignmentReported(char mainRx, char subRx, char tx);
     void antennaRoutingReported(char ant1, char ant2, char rxAnt);
     void antennaReported(int sel);           // Omni *C1V selection 0..3

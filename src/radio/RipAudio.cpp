@@ -127,7 +127,19 @@ void RipAudio::onDatagram() {
         sock_->readDatagram(d.data(), d.size());
         if (d.size() <= 12) continue;               // header-only / stray
         ++pkts_;
-        if (selftest_ || muted_) continue;          // count only, no audio out
+        if (muted_) continue;                       // SPKR: nothing to play
+        if (tap_) {                                 // decoders: unity gain
+            const int n = d.size() - 12;
+            QByteArray pcm(n * 2, 0);
+            const char* src = d.constData() + 12;
+            for (int i = 0; i < n; ++i) {
+                const int v = int(qint8(src[i])) * 256;
+                pcm[2 * i] = char(v & 0xff);
+                pcm[2 * i + 1] = char((v >> 8) & 0xff);
+            }
+            tap_(pcm, 7013);
+        }
+        if (selftest_) continue;                    // count only, no audio out
 #ifdef TTC_RIP_QTMM
         if (!out_) {
             // Windows playback endpoint (AudioIo resamples 7013 → device

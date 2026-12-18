@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <QObject>
+#include <functional>
 #include <QProcess>
 
 class QUdpSocket;
@@ -55,6 +56,11 @@ public:
     // after 5 s by itself). resume() does nothing while muted.
     void setMuted(bool muted, bool keyed);
 
+    // Every received block as s16le mono at the stream rate (7013 Hz),
+    // unity gain — before the computer volume, so a quiet listening level
+    // never starves a decoder. Called even in selftests (no audio out).
+    void setTap(std::function<void(const QByteArray&, int)> tap) { tap_ = std::move(tap); }
+
     // Computer-side playback gain, applied to the samples in-process before
     // they reach pw-play. 0-100, 100 = unity; 0 = silence (mute).
     void setVolume(int pct);
@@ -74,6 +80,7 @@ private:
     int volPct_ = 100;                   // playback gain (100 = unity)
     bool selftest_ = false;
     bool muted_ = false;                 // SPKR: the radio's speaker, no RIP
+    std::function<void(const QByteArray&, int)> tap_;
 };
 
 } // namespace ttc

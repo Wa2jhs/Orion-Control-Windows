@@ -43,6 +43,9 @@ AudioCwSource::AudioCwSource(CwDecoder* sink, QObject* parent)
     : QObject(parent), sink_(sink) {}
 
 AudioCwSource::~AudioCwSource() {
+#if defined(Q_OS_WIN) && defined(HAVE_QTMULTIMEDIA)
+    delete static_cast<PcmResampler*>(feedRs_);
+#endif
     if (proc_) {
         proc_->disconnect(this);
         proc_->kill();
@@ -55,10 +58,48 @@ AudioCwSource::~AudioCwSource() {
 // Windows: Qt Multimedia capture (WASAPI shared mode — other programs can
 // keep reading the same device, the property parec/PipeWire provides on
 // Linux). Everything downstream of the raw bytes is processPcm, shared.
-bool AudioCwSource::running() const { return cap_ && cap_->running(); }
+bool AudioCwSource::running() const {
+    return feed_ ? feedRunning_ : (cap_ && cap_->running());
+}
+
+void AudioCwSource::resetPipeline() {
+    carry_.clear();
+    nrFill_ = 0;
+    steadyHz_ = notchHz_ = -1.0;
+    steadyN_ = notchGoneN_ = 0;
+    if (nrSt_) { rnnoise_destroy(nrSt_); nrSt_ = nullptr; }
+}
+
+void AudioCwSource::setFeed(bool on) {
+    if (on == feed_) return;
+    const bool was = running();
+    if (was) stop();
+    feed_ = on;
+    if (was) start();
+}
+
+void AudioCwSource::feedPcm(const QByteArray& s16, int rateHz) {
+    if (!feed_ || !feedRunning_ || rateHz <= 0 || s16.size() < 2) return;
+    auto* rs = static_cast<PcmResampler*>(feedRs_);
+    if (!rs) feedRs_ = rs = new PcmResampler;
+    if (rateHz != feedRate_) { rs->reset(rateHz, 48000); feedRate_ = rateHz; }
+    std::vector<int16_t> out;
+    rs->process(reinterpret_cast<const int16_t*>(s16.constData()),
+                size_t(s16.size() / 2), out);
+    if (out.empty()) return;
+    processPcm(QByteArray(reinterpret_cast<const char*>(out.data()),
+                          int(out.size() * 2)));
+}
 
 void AudioCwSource::start() {
     if (running()) return;
+    if (feed_) {
+        resetPipeline();
+        feedRate_ = 0;                     // fresh resampler phase
+        feedRunning_ = true;
+        emit statusChanged("RADIO audio: the radio's Ethernet stream (RIP)");
+        return;
+    }
     const QString dev =
         QSettings().value("cw/audioDev", kDefaultDevWin).toString();
     if (!cap_) {
@@ -85,7 +126,8 @@ void AudioCwSource::start() {
 
 void AudioCwSource::stop() {
     if (!running()) return;
-    cap_->stop();
+    if (feed_) feedRunning_ = false;
+    else cap_->stop();
     carry_.clear();
     pitchBuf_.clear();
     pitchFill_ = 0;
@@ -99,6 +141,10 @@ void AudioCwSource::checkCapture() {}
 void AudioCwSource::fixCapture() {}
 
 #else  // Linux: parec via the pulse layer (live-verified path, see header)
+
+void AudioCwSource::setFeed(bool) {}                 // Windows build only
+void AudioCwSource::feedPcm(const QByteArray&, int) {}
+void AudioCwSource::resetPipeline() {}
 
 bool AudioCwSource::running() const {
     return proc_ && proc_->state() != QProcess::NotRunning;
