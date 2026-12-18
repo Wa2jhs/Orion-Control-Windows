@@ -143,6 +143,7 @@ bool TenTecOmni7::open(const std::string& device) {
         caps_.catTxControls = true;    // REMOTE mode: power/mic/proc/tune live
         caps_.radioTune = true;        // TUNE = the radio's own *C2A cycle
         send("?C1P");                  // tuner in/out, for TUNE's restore
+        send("?C1N");                  // transmitter enable, TUNE's gate
         // Remote work: silence the radio's speaker (*C2O, ASCII digit —
         // muted-speaker note in the prog ref says headphones, and therefore
         // the AF chain feeding RIP, are unaffected). The AF slider can then
@@ -282,6 +283,7 @@ void TenTecOmni7::queryDspLevels(Rx) { send("?K"); }
 // ---- transmitter ------------------------------------------------------------
 
 void TenTecOmni7::setPtt(bool on) {
+    pttOn_ = on;
     if (on) {
         // RIP must pause first: its keepalive sends *T with the TX bit clear
         // (would un-key us) and its inbound audio collides with TRIP on the
@@ -336,6 +338,23 @@ void TenTecOmni7::queryTuner()            { send("?C2A"); }
 void TenTecOmni7::setRadioTune(bool on) {
     if (!on) { endRadioTune(QString()); return; }
     if (tuneCycle_ || !udp_) return;
+    if (trace_)
+        fprintf(stderr, "[omni] TUNE start: mode A=%c B=%c (0 AM 1 USB 2 LSB 3 CWU 4 FM 5 CWL) tuner(C1P)=%d "
+                        "txEnable(C1N)=%d ptt=%d\n", modeChar(modeA_), modeChar(modeB_),
+                tunerIn_, txEnable_, int(pttOn_));
+    // OnePlug's cmdTune_Click gates, and nothing else (no mode handling):
+    // the transmitter must be enabled (C1N bit 0) and not already keyed.
+    if (txEnable_ == 0) {
+        send("?C1N");
+        emit radioTuneEnded(QStringLiteral("TUNE refused: the radio's transmitter "
+                                           "is disabled (Transmit Enable, C1N = 0)"));
+        return;
+    }
+    if (pttOn_) {
+        emit radioTuneEnded(QStringLiteral("TUNE refused: un-key first "
+                                           "(as OnePlug: no TUNE while transmitting)"));
+        return;
+    }
     tuneCycle_ = true;
     tuneSeenTuning_ = false;
     tuneBits_ = -1;
@@ -571,6 +590,7 @@ void TenTecOmni7::handleMsg(const QByteArray& m) {
                 if (v >= '0' && v <= '3') v -= '0';
                 if (v >= 0 && v <= 3) emit antennaReported(v);
             }
+            else if (key == "C1N") txEnable_ = u8(3) & 0x01;   // as OnePlug
             else if (key == "C1P") {
                 int v = u8(3);                     // binary, or an ASCII digit
                 if (v == '0' || v == '1') v -= '0';

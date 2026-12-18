@@ -128,6 +128,8 @@ private:
     bool tunerRestore_ = false;                          // put the tuner back in
     int tuneBits_ = -1;                                  // last ?C2A reply, -1 none
     int tunerIn_ = -1;                                   // *C1P state, -1 unknown
+    int txEnable_ = -1;                                  // *C1N state, -1 unknown
+    bool pttOn_ = false;                                 // we keyed with *T
     qint64 tuneStopSentMs_ = -1;                         // stop owed to a silent radio
     bool trace_ = false;
 };
