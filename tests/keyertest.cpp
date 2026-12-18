@@ -70,13 +70,15 @@ public:
     void setCwKeyerSpeed(int wpm) override { speed = wpm; }
     void queryCwBuffer() override {
         const int n = int(buf.size());
-        QTimer::singleShot(5, [this, n] { emit cwBufferReported(slotsFree_ ? 16 - n : n); });
+        int v = slotsFree_ ? 16 - n : n;
+        if (glitch) { v += glitch; glitch = 0; }   // one stray reading
+        QTimer::singleShot(5, [this, v] { emit cwBufferReported(v); });
     }
     CapabilityProfile caps_;
     QTimer drain;
     int charMs = 40;
     std::vector<char> buf, keyed;
-    int maxHeld = 0, overflow = 0, speed = 0, keyerToggles = 0;
+    int maxHeld = 0, overflow = 0, speed = 0, keyerToggles = 0, glitch = 0;
     bool keyerOn = false;
     bool slotsFree_;
 };
@@ -288,6 +290,37 @@ int main(int argc, char** argv) {
               "characters off the Omni's table are dropped, not sent");
         k.close();
         check(!r.keyerOn, "close() puts the internal keyer back off");
+    }
+
+    {
+        std::printf("\nOmniKeyer, a stray ?C2K reading:\n");
+        OmniStub r(true);
+        OmniKeyer k(&r);
+        k.setSettleMs(600);
+        k.open();
+        pump(100);                                   // calibrate: 16 = empty
+        r.glitch = 1;                                // the radio says 17, once
+        k.send(QStringLiteral("N8EM"));
+        pump(800);
+        check(std::string(r.keyed.begin(), r.keyed.end()) == "N8EM",
+              "one reading above empty is not adopted as the new empty");
+        check(!k.busy(), "...so the send finishes instead of waiting forever");
+
+        // The phantom case itself, as the live console had it: empty
+        // believed one higher than it is. The steady reading corrects it.
+        OmniStub r2(true);
+        OmniKeyer k2(&r2);
+        k2.setSettleMs(600);
+        k2.open();
+        r2.glitch = 1;                               // calibrates on 17
+        pump(100);
+        k2.send(QStringLiteral("CQ"));
+        pump(1500);
+        check(std::string(r2.keyed.begin(), r2.keyed.end()) == "CQ",
+              "a wrong empty still keys everything");
+        check(!k2.busy(), "a reading that stays put is taken as the real empty");
+        k2.close();
+        k.close();
     }
 
     {

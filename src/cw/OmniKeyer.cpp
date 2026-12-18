@@ -78,6 +78,9 @@ bool OmniKeyer::open() {
     open_ = true;
     err_.clear();
     idle_ = -1;                          // calibrate ?C2K before sending
+    lastRaw_ = -1;
+    highRaw_ = 0;
+    steady_.invalidate();
     unacked_ = 0;
     waiting_ = false;
     silentPolls_ = 0;
@@ -154,9 +157,32 @@ void OmniKeyer::onBuffer(int raw) {
         idle_ = raw;
         lastInRadio_ = 0;
     }
+    if (raw != lastRaw_) {
+        lastRaw_ = raw;
+        steady_.start();
+    }
     // Free-slot counting: a value above the idle one means the idle read
-    // caught leftovers -- the larger number is the real empty.
-    if (idle_ > 0 && raw > idle_) idle_ = raw;
+    // caught leftovers -- the larger number is the real empty. Only when it
+    // repeats: the radio once answered 21 of its 20 slots, a single time,
+    // and adopting it left a phantom character "in the radio" for good --
+    // the sidetone ran a letter late and only two were ever fed (on air,
+    // 2026-12-18).
+    if (idle_ > 0 && raw > idle_) {
+        if (++highRaw_ >= 2) idle_ = raw;
+    } else {
+        highRaw_ = 0;
+    }
+    // The other way round: a reading that sits below idle_ with nothing
+    // handed over in all that time is the radio's real empty. Whatever the
+    // console still thinks is waiting was long since sent, so it is
+    // dropped rather than sounded late.
+    if (idle_ > 0 && raw < idle_ && steady_.isValid()
+        && steady_.elapsed() >= settleMs_)
+    {
+        cwlog(QString("  settle: empty is %1, not %2").arg(raw).arg(idle_));
+        idle_ = raw;
+        handed_.clear();
+    }
     const int inRadio = idle_ > 0 ? std::max(0, idle_ - raw) : raw;
     lastInRadio_ = inRadio;
     cwlog(QString("?C2K raw=%1 idle=%2 inRadio=%3 handed=%4 unacked=%5 pending=%6")
@@ -183,6 +209,7 @@ void OmniKeyer::feed(int inRadio) {
         cwlog(QString("  hand '%1'").arg(c));
         handed_.append(c);
         ++unacked_;
+        steady_.start();
     }
 }
 

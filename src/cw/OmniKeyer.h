@@ -71,6 +71,11 @@ public:
     static int startedSince(int handed, int unacked, int inRadio) {
         return std::max(0, handed - unacked - inRadio);
     }
+    // A ?C2K reading unchanged this long, with nothing handed over in the
+    // meantime, is the radio's empty: the longest character at 5 wpm is
+    // about 5 s. Settable so the test need not wait it out.
+    void setSettleMs(int ms) { settleMs_ = ms; }
+    bool busy() const { return busy_; }
 
 private:
     void poll();
@@ -88,6 +93,10 @@ private:
     int idle_ = -1;                      // ?C2K value with the buffer empty
     int unacked_ = 0;                    // sent after the outstanding query
     int lastInRadio_ = 0;
+    int lastRaw_ = -1;                   // the previous ?C2K reading
+    int highRaw_ = 0;                    // readings in a row above idle_
+    QElapsedTimer steady_;               // since lastRaw_ changed or a hand-over
+    int settleMs_ = 8000;
     int silentPolls_ = 0;                // queries that never came back
     int wpm_ = 20;
     // The internal keyer sends only in CW: in SSB the radio takes the
