@@ -58,6 +58,9 @@ public:
     virtual void stop() = 0;             // dump everything, key up NOW
     virtual void tune(bool on) = 0;
     virtual void backspace() = 0;        // no-op unless caps().backspace
+    // Characters backspace() can still take back, or -1 when the keyer
+    // cannot tell (the WinKeyer: its own buffer decides).
+    virtual int heldBack() const { return -1; }
 
 signals:
     void potChanged(int wpm);            // physical speed pot moved

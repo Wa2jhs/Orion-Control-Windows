@@ -50,9 +50,12 @@ public:
     void stop() override;
     void tune(bool) override {}          // caps().tune is false
     void backspace() override;
+    int heldBack() const override { return int(pending_.size()); }
 
     // The Omni's own symbol table (prog ref p.57), prosigns included.
-    static constexpr Caps kCaps{"Omni keyer", false, false, false, false,
+    // backspace = true: the console holds everything past the radio's
+    // kCushion characters, and those it can take back (Live keys).
+    static constexpr Caps kCaps{"Omni keyer", true, false, false, false,
                                5, 63,
                                "+ AR   > SK   = BT   ( KN   < AA   * AS"};
 

@@ -768,8 +768,20 @@ void CwDeck::onTypeChanged() {
     if (live) {
         if (now.startsWith(typeLine_))
             cw_->streamChars(now.mid(typeLine_.size()));
-        else if (typeLine_.startsWith(now))
-            cw_->unsendChars(typeLine_.size() - now.size());
+        else if (typeLine_.startsWith(now)) {
+            // Letters the radio already holds go out anyway: put them back
+            // in the line so it shows what is really being sent.
+            const int keep = cw_->unsendChars(typeLine_.size() - now.size());
+            if (keep > 0) {
+                const QSignalBlocker b(type_);
+                QTextCursor c = type_->textCursor();
+                c.movePosition(QTextCursor::End);
+                c.insertText(typeLine_.mid(now.size(), keep));
+                type_->setTextCursor(c);
+                typeLine_ = currentTypeLine();
+                return;
+            }
+        }
         if (now.size() > typeLine_.size())
             sent_->setText((sent_->text() + now.mid(typeLine_.size())).right(40));
     } else if (word) {

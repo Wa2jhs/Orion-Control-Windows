@@ -79,7 +79,8 @@ public:
     // name of an empty field the text asked for (nothing keyed), or "".
     QString sendTyped(const QString& text);
     void streamChars(const QString& chars);  // live keys: raw, no expansion
-    void unsendChars(int n);                 // live keys: backspace
+    int unsendChars(int n);                  // live keys: backspace; returns
+                                             // how many were already sent
     enum class Toggle { Engine, Som, Deep, RadioSrc, Nr, Live, Word };
     QAbstractButton* toggle(Toggle t) const; // the window's own check box
     enum class RigCtl { Vol, Pitch, Qsk, Rise, Keyer };
@@ -228,6 +229,7 @@ private:
     QString myCall_, hisCall_;
     QString pushedCall_;                 // last call handed to cqrlog
     int prevLen_ = 0;                    // live-mode: chars already streamed
+    QString lastLive_;                   // live-mode: the line as streamed
     bool keyerBusy_ = false;             // the keyer is still sending
     bool lastEndedGap_ = true;           // the last send ended in a space
 };

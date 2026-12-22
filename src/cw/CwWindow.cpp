@@ -649,14 +649,27 @@ CwWindow::CwWindow(RadioController* radio, QWidget* parent)
         if (!live_->isChecked()) return;
         // Stream the delta; backspace unsends if the char hasn't gone out.
         if (t.length() < prevLen_) {
-            for (int i = t.length(); i < prevLen_; ++i) keyer_->backspace();
+            // A keyer that says how many it still holds (the Omni's: all
+            // but the three already in the radio) keeps the rest in the
+            // line: those letters go out whatever the line says.
+            const int held = keyer_->heldBack();
+            const int gone = prevLen_ - int(t.length());
+            const int keep = held < 0 ? 0 : std::max(0, gone - held);
+            for (int i = 0; i < gone - keep; ++i) keyer_->backspace();
+            if (keep > 0) {
+                const int pos = line_->cursorPosition();
+                line_->setText(t + lastLive_.mid(t.length(), keep));
+                line_->setCursorPosition(std::min(pos + keep, int(line_->text().size())));
+                updateStatus(QStringLiteral("Already in the radio: those letters will be sent"));
+            }
         } else if (t.length() > prevLen_) {
             const QString add = substitute(t.mid(prevLen_));
             emit txImminent();
             keyer_->send(add);
             sentView_->setText((sentView_->text() + add).right(60));
         }
-        prevLen_ = t.length();
+        prevLen_ = line_->text().length();
+        lastLive_ = line_->text();
     });
 
     // Decode-text feed: every decoded chunk is also datagrammed to
@@ -944,8 +957,13 @@ void CwWindow::streamChars(const QString& chars) {
     sentView_->setText((sentView_->text() + chars).right(60));
 }
 
-void CwWindow::unsendChars(int n) {
-    for (int i = 0; i < n; ++i) keyer_->backspace();
+int CwWindow::unsendChars(int n) {
+    const int held = keyer_->heldBack();
+    const int keep = held < 0 ? 0 : std::max(0, n - held);
+    for (int i = 0; i < n - keep; ++i) keyer_->backspace();
+    if (keep > 0)
+        updateStatus(QStringLiteral("Already in the radio: those letters will be sent"));
+    return keep;
 }
 
 QAbstractButton* CwWindow::toggle(Toggle t) const {

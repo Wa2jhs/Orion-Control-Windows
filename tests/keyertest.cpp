@@ -293,6 +293,30 @@ int main(int argc, char** argv) {
     }
 
     {
+        // Live keys: the console keeps all but kCushion letters, and those
+        // it can take back; the ones in the radio it cannot.
+        std::printf("\nOmniKeyer, Live keys backspace:\n");
+        OmniStub r(true);
+        r.drain.setInterval(300);                    // slow: letters wait
+        OmniKeyer k(&r);
+        k.open();
+        pump(100);
+        check(OmniKeyer::kCaps.backspace, "caps claim backspace (Live keys on)");
+        k.send(QStringLiteral("ABCDEFG"));
+        pump(100);
+        const int held = k.heldBack();
+        check(held == 7 - OmniKeyer::kCushion,
+              "heldBack() = what has not gone to the radio");
+        for (int i = 0; i < held; ++i) k.backspace();
+        check(k.heldBack() == 0, "backspace takes those back");
+        k.backspace();                               // one already in the radio
+        pump(2000);
+        check(std::string(r.keyed.begin(), r.keyed.end()) == "ABC",
+              "only the letters in the radio are sent");
+        k.close();
+    }
+
+    {
         std::printf("\nOmniKeyer, a stray ?C2K reading:\n");
         OmniStub r(true);
         OmniKeyer k(&r);
