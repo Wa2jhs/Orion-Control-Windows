@@ -1352,7 +1352,9 @@ void MainWindow::setupSpeakerUi() {
             if (!out->start(digSink_, r, 300)) {
                 out->deleteLater();
                 digSink_.clear();                // don't retry every packet
-                statusBar()->showMessage("Digital receive: that device would not open", 6000);
+                statusBar()->showMessage("Digital receive: \"" + digSink_ + "\" not found - "
+                                         "pick it again in SDR > TX audio (remote)", 15000);
+                digSink_.clear();                // don't retry every packet
                 return;
             }
             digOut_ = out;

@@ -82,6 +82,11 @@ static QAudioDevice matchInput(const QString& needle) {
         for (const QAudioDevice& d : devs)
             if (d.description().contains(needle.trimmed(), Qt::CaseInsensitive))
                 return d;
+    // A NAMED device that is gone is not the default one: the WSJT-X copy
+    // of the radio audio, meant for a virtual cable, blasted out of the
+    // speakers at full level when the cable was renamed (2026-12-22), and
+    // a missing mic would send whatever Windows records by default.
+    if (!needle.trimmed().isEmpty()) return QAudioDevice();
     return QMediaDevices::defaultAudioInput();
 }
 
@@ -91,6 +96,11 @@ static QAudioDevice matchOutput(const QString& needle) {
         for (const QAudioDevice& d : devs)
             if (d.description().contains(needle.trimmed(), Qt::CaseInsensitive))
                 return d;
+    // A NAMED device that is gone is not the default one: the WSJT-X copy
+    // of the radio audio, meant for a virtual cable, blasted out of the
+    // speakers at full level when the cable was renamed (2026-12-22), and
+    // a missing mic would send whatever Windows records by default.
+    if (!needle.trimmed().isEmpty()) return QAudioDevice();
     return QMediaDevices::defaultAudioOutput();
 }
 
