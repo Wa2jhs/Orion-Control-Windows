@@ -144,6 +144,7 @@ private:
     // Typed CW through the internal keyer (REMOTE mode, *C2K/*C2F/*C2L).
     void sendCwChar(char c) override;
     void setCwKeyerEnabled(bool on) override;
+    void leaveRadio() override;
     void setCwKeyerSpeed(int wpm) override;
     void queryCwBuffer() override;
     // The CW window's RADIO — CW panel (REMOTE mode): *C1Q / *C1L / *C1M / *C1C.

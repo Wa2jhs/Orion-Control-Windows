@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <QThread>
 #include <cstdio>
 #include <cstdlib>
 
@@ -398,6 +399,26 @@ void TenTecOmni7::sendCwChar(char c) {
 
 // *C2F: b0 Curtis mode A, b1 mode B, b2 internal keyer on. The operator's
 // A/B choice (read at connect) is kept; mode A if the radio never said.
+// Quitting over Ethernet: leave the radio the way another computer, the
+// SignaLink or the operator at the front panel expects it. UDP has no
+// session to close, but the console's own settings stay in the radio: a
+// muted speaker (SPKR dark) made the next program hear nothing.
+void TenTecOmni7::leaveRadio() {
+    if (!udp_) return;
+    if (pttOn_) setPtt(false);                       // never leave it keyed
+    if (trip_) trip_->stop();
+    if (rip_) rip_->stop();                          // RIP off: *T 00 00
+    if (c2f_ >= 0 && (c2f_ & 0x04)) setCwKeyerEnabled(false);
+    send("*C2O0");                                   // the radio's speaker on
+    // UDP is fire-and-forget and the process is about to vanish: say it
+    // all once more after a moment, and give the datagrams time to leave.
+    QThread::msleep(250);
+    sendAudioPort(QByteArray("*T\x00\x00", 4));   // RIP off, again
+    send("*C2O0");
+    QThread::msleep(250);
+    std::fprintf(stderr, "[omni] leaving the radio: speaker on, RIP and keyer off\n");
+}
+
 void TenTecOmni7::setCwKeyerEnabled(bool on) {
     if (!udp_) return;
     int ab = c2f_ >= 0 ? (c2f_ & 0x03) : 0;

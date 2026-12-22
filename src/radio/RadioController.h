@@ -52,6 +52,10 @@ public:
     // Why open() last failed, in words fit for the status bar; empty when
     // the driver has nothing more specific than "it failed".
     virtual QString lastError() const { return {}; }
+    // The console is quitting: put back what it changed in the radio for
+    // its own use, so the next program (or the front panel) finds the
+    // radio as it expects. Default: nothing to put back.
+    virtual void leaveRadio() {}
 
     // Tuning / mode / receive filter.
     virtual void setFrequencyHz(Rx, uint64_t) {}

@@ -121,11 +121,11 @@ monitor, `*C1I` TX EQ tilt (0..127, 63 flat), `*C1J` rolloff 70..300 Hz,
 
 ## What the console leaves in the radio when it exits
 
-- RIP: a clean exit sends `*T 00 00`; a killed process does not, and the
-  radio streams until its keepalive lapses.
-- The speaker stays as SPKR left it: muted (`*C2O1`) if you were listening
-  on the computer. Another program that never sends `*C2O0` hears silence
-  from the radio's speaker and from a SignaLink on the speaker jack.
-- The internal CW keyer is switched off only when the CW window closes it.
-- TUNE restores mode and power when stopped; a process killed mid-TUNE
-  would leave FM and the TUNE power set.
+Since 2026-12-22 a clean exit puts the radio back (`TenTecOmni7::leaveRadio`,
+called from `~MainWindow`): unkey if keyed, TRIP and RIP off (`*T 00 00` to
+the audio port), the internal CW keyer off, the speaker ON (`*C2O0`); then
+the speaker-on and RIP-off are sent once more 250 ms later, with another
+250 ms before the process exits (UDP has no acknowledgement). A process
+that is killed sends none of this: the radio then keeps whatever SPKR set
+(a muted speaker means a SignaLink on the speaker jack hears nothing) and
+RIP streams until its keepalive lapses.

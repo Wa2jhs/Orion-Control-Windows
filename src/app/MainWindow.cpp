@@ -4568,6 +4568,7 @@ MainWindow::~MainWindow() {
         radio_->setPtt(false);                   // never leave the rig keyed
         if (dvrAutoDig_) setDigitalMode(false);  // nor on line-in with mic parked
     }
+    radio_->leaveRadio();                        // speaker on, streams off
     saveBandMemory();                            // remember this band across runs
     if (iqRec_ && iqRec_->active()) iqRec_->stop();  // finalize the file
     if (replayThread_) {                         // same teardown-order rule
