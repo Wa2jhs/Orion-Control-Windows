@@ -1795,6 +1795,18 @@ MainWindow::MainWindow(QWidget* parent)
                                                     : QString(ship.devDefault);
                     s.setValue(ship.devKey, dev);
                 }
+                if (dev.trimmed().isEmpty()) {
+                    // No address or port saved for that radio yet: restarting
+                    // with a blank device left the console radio-less with no
+                    // word why. Ask for it instead.
+                    s.setValue("radio/model", ship.model);
+                    if (ship.conn) s.setValue("radio/connection", ship.conn);
+                    statusBar()->showMessage(
+                        "That radio has no port or address set yet: enter it in "
+                        "Station setup, then Save", 15000);
+                    openSetup();
+                    return;
+                }
                 s.setValue("radio/model", ship.model);
                 if (ship.conn) s.setValue("radio/connection", ship.conn);
                 s.setValue("radio/device", dev);
@@ -4494,6 +4506,17 @@ MainWindow::MainWindow(QWidget* parent)
     // (its clean config always looks like a first run).
     if (!QSettings().contains("setup/done") && !std::getenv("TTC_SELFTEST"))
         QTimer::singleShot(800, this, &MainWindow::openSetup);
+    else if (radioDevUsed_.trimmed().isEmpty() && !std::getenv("TTC_SELFTEST")) {
+        // Set up once, but the radio's port/address is blank: say so and
+        // open the place to fix it, rather than run with every radio
+        // control dead (SPKR, TUNE, volume - on air 2026-12-22).
+        std::fprintf(stderr, "[radio] no port or address set (radio/device is empty)\n");
+        QTimer::singleShot(800, this, [this] {
+            statusBar()->showMessage("No radio port or address is set - enter it in "
+                                     "Station setup, then Save", 60000);
+            openSetup();
+        });
+    }
     layout_->finish();                  // restore the saved box arrangement
     // The SOLAR box answers to the DISPLAY tick, not to a saved box state:
     // after finish(), or restoreState() would have the last word.
