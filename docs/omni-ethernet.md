@@ -129,3 +129,44 @@ the speaker-on and RIP-off are sent once more 250 ms later, with another
 that is killed sends none of this: the radio then keeps whatever SPKR set
 (a muted speaker means a SignaLink on the speaker jack hears nothing) and
 RIP streams until its keepalive lapses.
+
+## For the Linux side (2026-12-22)
+
+**The cable and the radio's Ethernet port are proven good.** The Linux
+box's Ethernet link to the Omni stopped working (it had worked before), so
+the same cable was brought to the Windows PC, which then controlled the
+radio over it all evening: receive, TUNE, FT8 both ways, typed CW and Live
+keys. A fault there is on the Linux side. Check, in this order:
+
+1. **Addressing.** The wired port must be static 192.168.2.10/24 (or any
+   free 192.168.2.x), no gateway, and NetworkManager must not be running
+   DHCP on it or handing it a link-local 169.254 address. `ip addr` on the
+   port; `ping 192.168.2.123` must answer.
+2. **The right port.** The cable goes straight to the PC, no router, into
+   the interface that has the static address (a second NIC, a USB adapter
+   or a renamed interface can carry the address while the cable is in the
+   other one). `ip link` shows which one has carrier.
+3. **Local port 49152.** The radio replies to UDP port 49152 on the PC, so
+   the program must bind local 49152 (and 49154 for audio), not an
+   ephemeral port. Something else already bound to 49152 (another copy of
+   the console, AetherSDR, a hung process) means no replies.
+   `ss -ulpn | grep 4915` shows the owner.
+4. **Firewall.** firewalld/ufw/nftables must let inbound UDP 49152 and
+   49154 in from 192.168.2.123.
+5. **The radio's mode.** REMOTE (power on holding button 2); its network
+   menu still 192.168.2.123, port 49152, passcode 0.
+6. **Radio state left by Windows.** UDP holds no session, so Windows cannot
+   "hold" the radio. Before the clean exit existed, a killed Windows copy
+   could leave the speaker muted (`*C2O1`), RIP streaming and the internal
+   keyer on: annoying but never a block on control. Power-cycling the radio
+   clears all of it. Since v0.2.9 a clean exit puts it back (section above).
+
+**The settings lesson from Windows:** a blank radio address (Station setup
+saved REMOTE with no address) left the console running with no radio and
+every radio control dead (SPKR, TUNE, volume) and no clear reason given.
+v0.2.9 says "no radio port or address is set" and opens Station setup, and
+Station setup refuses to save REMOTE without a `udp:` address
+(commit 4997c92). Worth the same guard on Linux.
+
+Shipped: this whole Omni Ethernet feature set is in the Windows release
+**v0.2.9-2026.12.22**, master commit 4997c92.
