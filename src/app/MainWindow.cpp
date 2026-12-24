@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "app/MainWindow.h"
 #include "audio/LiveVoice.h"
-#if defined(Q_OS_WIN) && defined(HAVE_QTMULTIMEDIA)
-#include <QAudioDevice>
-#include <QMediaDevices>
-#endif
 #include "ui/SdrRxDialog.h"
 #include "ui/FreeDvWindow.h"
 #include "ui/TuneDialogs.h"
@@ -140,7 +136,7 @@ static RadioController* makeRadio(QObject* parent) {
 // with their NCC hull numbers — the radios' real Ten-Tec model numbers —
 // served 2026-07-16 to 2026-08-02; the ship theme lives on in the
 // backdrop gallery).
-[[maybe_unused]] static QString shipName() {
+static QString shipName() {
     const QString model = radioModelChoice();
     if (model == "omni8" || model == "omni7") return "Omni VII Control";
     if (model == "orion2")                    return "Orion II Control";
@@ -151,7 +147,7 @@ MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), radio_(makeRadio(this)), rigctld_(radio_) {
     // The operator reads the version off the title bar: "V0.2.6", without
     // the tag's build date.
-    setWindowTitle(QStringLiteral("Orion Control for Windows  V")
+    setWindowTitle(shipName() + "  V"
                    + QString(TTC_VERSION).section('-', 0, 0).remove(QLatin1Char('v')));
 
     pan_ = new PanadapterWidget(this);
@@ -412,6 +408,10 @@ MainWindow::MainWindow(QWidget* parent)
                 QSignalBlocker block(zoom);
                 zoom->setValue(sliderFromSpan(spanHz));
             });
+    {
+        QSignalBlocker block(zoom);
+        zoom->setValue(sliderFromSpan(pan_->viewSpanHz()));
+    }
 
     // All toolbar dropdowns share the console's dark look — without this the
     // QMenu frame and plain actions render in the system (light) theme.
@@ -1022,14 +1022,15 @@ MainWindow::MainWindow(QWidget* parent)
     // moved to the bottom of SDR ▾.
     audioPanel_ = new AudioPanel(this);
     setupEqUi();
+    setupAccAudioUi();
     setupWsjtxUi();
-    setupSpeakerUi();
     qApp->installEventFilter(this);          // keyboard PTT (Right Ctrl / Pause)
 
     // Per-VFO volume + mute (the rows under the readouts). Sliding a muted
     // receiver's volume implicitly unmutes it; mute remembers the level.
     for (int i = 0; i < 2; ++i) {
         const Rx rx = i == 0 ? Rx::Main : Rx::Sub;
+        volSl_[i]->setRange(0, radio_->caps().afVolumeMax);
         volTx_[i] = new QTimer(this);
         volTx_[i]->setSingleShot(true);
         volTx_[i]->setInterval(60);
@@ -1795,18 +1796,6 @@ MainWindow::MainWindow(QWidget* parent)
                                                     : QString(ship.devDefault);
                     s.setValue(ship.devKey, dev);
                 }
-                if (dev.trimmed().isEmpty()) {
-                    // No address or port saved for that radio yet: restarting
-                    // with a blank device left the console radio-less with no
-                    // word why. Ask for it instead.
-                    s.setValue("radio/model", ship.model);
-                    if (ship.conn) s.setValue("radio/connection", ship.conn);
-                    statusBar()->showMessage(
-                        "That radio has no port or address set yet: enter it in "
-                        "Station setup, then Save", 15000);
-                    openSetup();
-                    return;
-                }
                 s.setValue("radio/model", ship.model);
                 if (ship.conn) s.setValue("radio/connection", ship.conn);
                 s.setValue("radio/device", dev);
@@ -1827,8 +1816,8 @@ MainWindow::MainWindow(QWidget* parent)
         // audio (keying alone = dead air over Ethernet). Mic / Digital pick
         // the capture node from settings (station-specific, seeded in the
         // conf) so no PipeWire node names live in the binary. tripSource is
-        // read live on each key, and so is on/off (the driver builds the
-        // stream object on the first key that wants it).
+        // read live on each key; enabling from Off needs a relaunch (the
+        // stream object is built at connect).
         auto* txMenu = sdrMenu->addMenu("TX audio (remote)");
         auto* txGroup = new QActionGroup(this);
         txGroup->setExclusive(true);
@@ -1855,89 +1844,22 @@ MainWindow::MainWindow(QWidget* parent)
                     if (!t.srcKey) {
                         s.setValue("radio/tripAudio", false);
                         statusBar()->showMessage(
-                            "TX audio: off (live next key)", 6000);
+                            "TX audio: off — restart to apply", 6000);
                         return;
                     }
                     const QString node = s.value(t.srcKey).toString();
                     s.setValue("radio/tripSource", node);
+                    const bool wasOn = s.value("radio/tripAudio", false).toBool();
                     s.setValue("radio/tripAudio", true);
                     statusBar()->showMessage(
                         QString("TX audio: %1%2")
                             .arg(QString(t.label).section("  ", 0, 0))
-                            .arg(" (live next key)"),
+                            .arg(wasOn ? " (live next key)"
+                                       : " — restart to enable"),
                         6000);
                 });
             }
         }
-#if defined(Q_OS_WIN) && defined(HAVE_QTMULTIMEDIA)
-        // Windows has no station conf to seed device names from, so pick them
-        // here: which computer input "Microphone" streams to the radio, and
-        // which output the radio's receive stream (SPKR dark) plays on.
-        // Empty = Windows' default device. Both take effect live.
-        {
-            txMenu->addSeparator();
-            auto fillDevices = [this](QMenu* m, bool inputs, const char* key) {
-                m->clear();
-                auto* g = new QActionGroup(m);
-                g->setExclusive(true);
-                const QString cur = QSettings().value(key).toString();
-                QStringList names{QString()};
-                for (const QAudioDevice& d : inputs ? QMediaDevices::audioInputs()
-                                                    : QMediaDevices::audioOutputs())
-                    names << d.description();
-                for (const QString& n : names) {
-                    const bool offWhenEmpty = !qstrcmp(key, "radio/ripDigitalSink")
-                                              || !qstrcmp(key, "radio/tripSourceDigital");
-                    auto* a = g->addAction(m->addAction(
-                        n.isEmpty() ? (offWhenEmpty ? QStringLiteral("Not set")
-                                                    : QStringLiteral("Windows default"))
-                                    : n));
-                    a->setCheckable(true);
-                    a->setChecked(n == cur);
-                    connect(a, &QAction::triggered, this, [this, n, key, inputs] {
-                        QSettings s;
-                        if (inputs) {
-                            // Follow the TX audio choice if this device is the
-                            // live one (and not shared with the other input).
-                            const char* other = !qstrcmp(key, "radio/tripSourceMic")
-                                ? "radio/tripSourceDigital" : "radio/tripSourceMic";
-                            const QString old = s.value(key).toString();
-                            if (s.value("radio/tripAudio", false).toBool()
-                                && s.value("radio/tripSource").toString() == old
-                                && s.value(other).toString() != old)
-                                s.setValue("radio/tripSource", n);
-                        }
-                        s.setValue(key, n);
-                        if (!qstrcmp(key, "radio/ripDigitalSink")) digSink_ = n;
-                        statusBar()->showMessage(
-                            QString("%1: %2").arg(QString::fromLatin1(key).section('/', 1),
-                                                  n.isEmpty() ? "default / off" : n),
-                            6000);
-                    });
-                }
-            };
-            auto* micMenu = txMenu->addMenu("Microphone device");
-            auto* rxMenu  = txMenu->addMenu("Receive audio plays on");
-            txMenu->addSeparator();
-            auto* digTxMenu = txMenu->addMenu("Digital transmit from  (WSJT-X output)");
-            auto* digRxMenu = txMenu->addMenu("Digital receive to  (WSJT-X input)");
-            const struct { QMenu* m; bool in; const char* key; } pickers[] = {
-                {micMenu, true, "radio/tripSourceMic"},
-                {rxMenu, false, "radio/ripSink"},
-                {digTxMenu, true, "radio/tripSourceDigital"},
-                {digRxMenu, false, "radio/ripDigitalSink"},
-            };
-            for (const auto& pk : pickers) {
-                QMenu* m = pk.m;
-                const bool in = pk.in;
-                const char* key = pk.key;
-                connect(m, &QMenu::aboutToShow, this, [m, in, key, fillDevices] {
-                    fillDevices(m, in, key);
-                });
-                m->addAction("…")->setEnabled(false);      // filled on open
-            }
-        }
-#endif
         // TX audio shaping — Omni VII REMOTE-only DSP the front panel can't
         // reach while remote (and the Orion doesn't have at all): the *C1I
         // TX equalizer tilt (-20 dB "high pitched" .. 0 flat .. +20 dB
@@ -2323,7 +2245,7 @@ MainWindow::MainWindow(QWidget* parent)
         // the console keyed it, or keying is predicted; the callback
         // panic still covers a paddle's first ~250 ms until the meter
         // confirms.
-        const bool tx = radioTx_ || tuning_ || radioTuning_ || dvrTxPlayback_ || predicted;
+        const bool tx = radioTx_ || tuning_ || dvrTxPlayback_ || predicted;
         if (tx) lastTxMs_ = now;
         if (!txMonAct_->isChecked()) {
             panicked_ = false;             // disabled = nothing slams; a
@@ -2787,17 +2709,8 @@ MainWindow::MainWindow(QWidget* parent)
             txBar_->showTuneActive(false);         // momentary in this mode
             return;
         }
-        // Omni VII over Ethernet too: a carrier at the TUNE watts (FM, keyed
-        // as OnePlug keys — TenTecOmni7::setTuneKey), not the radio's own TUNE.
         startManualTune();
     });
-    connect(radio_, &RadioController::radioTuneEnded, this,
-            [this](const QString& why) {
-                radioTuning_ = false;
-                tuneTimeout_->stop();
-                txBar_->showTuneActive(false);
-                statusBar()->showMessage(why, 6000);
-            });
     connect(txBar_, &TxBar::tuneContextRequested, this,
             &MainWindow::showSwrMenu);
     // MOX = manual voice transmit: key the rig in its current (SSB) mode so
@@ -2873,12 +2786,7 @@ MainWindow::MainWindow(QWidget* parent)
     // with CAT PTT held — the SignaLink's own VOX keys as backup, so this
     // works on both radios even where CAT TX audio config doesn't.
     dvr_ = new ClipDeck(this);
-    {
-        const QString radioMatch = ClipDeck::radioAudioMatch();
-        radioSink_   = ClipDeck::findSink(radioMatch);
-        radioSource_ = ClipDeck::findSource(radioMatch);
-        radioAudioMatch_ = radioMatch;             // VK mic: resolved per take
-    }
+    refreshRadioAudioDevices();
     QDir().mkpath(dvrDir());
     refreshVkLoaded();
     // Any DVR click while the deck runs means "stop that" — the finished()
@@ -3101,24 +3009,8 @@ MainWindow::MainWindow(QWidget* parent)
 
     // rigctld PTT (WSJT-X / fldigi keying through :4532). The 't' reply
     // tracks the radio's true T/R state via the metering replies.
-    // Over Ethernet with TX audio on, CAT keying streams the Digital device
-    // (WSJT-X's output) rather than the mic MOX uses; the mic choice comes
-    // back at un-key, the same swap the DVR makes.
-    connect(&rigctld_, &RigctldServer::pttRequested, this, [this](bool on) {
-        QSettings s;
-        const QString dig = s.value("radio/tripSourceDigital").toString();
-        if (on && !pttDigSwap_ && radioDevUsed_.startsWith("udp:")
-            && s.value("radio/tripAudio", false).toBool() && !dig.isEmpty()) {
-            pttSrcSave_ = s.value("radio/tripSource").toString();
-            s.setValue("radio/tripSource", dig);
-            pttDigSwap_ = true;
-        }
-        radio_->setPtt(on);
-        if (!on && pttDigSwap_) {
-            s.setValue("radio/tripSource", pttSrcSave_);
-            pttDigSwap_ = false;
-        }
-    });
+    connect(&rigctld_, &RigctldServer::pttRequested, this,
+            [this](bool on) { radio_->setPtt(on); });
     // Reports from either receiver land in its cache; the panel shows
     // whichever one the MAIN | SUB toggle points at.
     connect(radio_, &RadioController::agcReported, this, [this](Rx rx, char a) {
@@ -3780,6 +3672,7 @@ MainWindow::MainWindow(QWidget* parent)
     pan_->setSpanHz(spanHz);
     sdrSpanHz_ = spanHz;                              // CW zap peak finder
     pan_->setDialOffsetHz(kLoOffsetHz);
+    emit pan_->viewSpanChanged(pan_->viewSpanHz());   // sync zoom slider to 100 kHz startup span
     spectrum_.setOutput([this](const std::vector<float>& db) {
         if (std::getenv("TTC_SELFTEST")) {          // headless evidence the FFT is live
             static int frames = 0;
@@ -4348,7 +4241,6 @@ MainWindow::MainWindow(QWidget* parent)
     // not the receiver count — a single-receiver radio in remote mode still
     // drives power/mic/proc/tune.
     txBar_->setCatTxControlsEnabled(radio_->caps().catTxControls);
-    spkrBtn_->setEnabled(radio_->caps().remoteSpeaker);
     if (!radio_->caps().dualReceiver) {
         panel_->setReducedCatSet(true);
         volSl_[1]->setEnabled(false);              // one receiver: B has no audio
@@ -4405,12 +4297,58 @@ MainWindow::MainWindow(QWidget* parent)
                                               : ripSink) + ".monitor";
             radioSink_.clear();
 
-            // Volume: the A slider (and its MUTE) is the volume of what you
-            // are listening to — the radio's AF with SPKR lit, the computer's
-            // stream with it dark (the driver routes it). B stays VFO B's:
-            // greyed, one receiver, as over serial.
-            volSl_[0]->setToolTip("Volume of what you are listening to: the radio's\n"
-                                  "speaker with SPKR lit, the computer with it dark.");
+            volSl_[1]->disconnect();
+            muteBtn_[1]->disconnect();
+            volSl_[1]->setRange(0, 100);
+            const int pc = QSettings().value("radio/ripVolume", 100).toInt();
+            volSl_[1]->setEnabled(true);
+            volLbl_[1]->setEnabled(true);
+            muteBtn_[1]->setEnabled(true);
+            {
+                const QSignalBlocker b(volSl_[1]);
+                volSl_[1]->setValue(pc);
+            }
+            volLbl_[1]->setText(QString::number(pc));
+            vol_[1] = pc;
+            volSl_[1]->setStyleSheet(
+                "QSlider::groove:horizontal { height: 5px; background: #2a3644;"
+                " border-radius: 2px; }"
+                "QSlider::handle:horizontal { width: 14px; margin: -5px 0;"
+                " border-radius: 7px; background: #5dbf7a; }");
+            volSl_[1]->setToolTip(
+                "PC volume — how loud the computer plays the radio's RIP\n"
+                "receive audio. The A slider is the radio's AF, which also\n"
+                "feeds the 8-bit stream: keep AF healthy-high for clean\n"
+                "audio and trim your listening level here.");
+            muteBtn_[1]->setToolTip("Mute the computer's RIP audio "
+                                    "(radio AF untouched)");
+            connect(volSl_[1], &QSlider::valueChanged, this, [this](int v) {
+                volLbl_[1]->setText(QString::number(v));
+                vol_[1] = v;
+                if (muted_[1]) {                    // touch = unmute
+                    muted_[1] = false;
+                    const QSignalBlocker b(muteBtn_[1]);
+                    muteBtn_[1]->setChecked(false);
+                }
+                QSettings().setValue("radio/ripVolume", v);
+                radio_->setRipVolume(v);
+                statusBar()->showMessage(QString("PC volume -> %1").arg(v));
+            });
+            connect(muteBtn_[1], &QToolButton::toggled, this, [this](bool on) {
+                muted_[1] = on;
+                if (on) {
+                    preMute_[1] = vol_[1];
+                    radio_->setRipVolume(0);
+                } else {
+                    radio_->setRipVolume(preMute_[1]);
+                    vol_[1] = preMute_[1];
+                    const QSignalBlocker b(volSl_[1]);
+                    volSl_[1]->setValue(preMute_[1]);
+                    volLbl_[1]->setText(QString::number(preMute_[1]));
+                }
+                statusBar()->showMessage(
+                    QString("PC audio %1").arg(on ? "MUTED" : "unmuted"));
+            });
         }
     }
 
@@ -4506,17 +4444,6 @@ MainWindow::MainWindow(QWidget* parent)
     // (its clean config always looks like a first run).
     if (!QSettings().contains("setup/done") && !std::getenv("TTC_SELFTEST"))
         QTimer::singleShot(800, this, &MainWindow::openSetup);
-    else if (radioDevUsed_.trimmed().isEmpty() && !std::getenv("TTC_SELFTEST")) {
-        // Set up once, but the radio's port/address is blank: say so and
-        // open the place to fix it, rather than run with every radio
-        // control dead (SPKR, TUNE, volume - on air 2026-12-22).
-        std::fprintf(stderr, "[radio] no port or address set (radio/device is empty)\n");
-        QTimer::singleShot(800, this, [this] {
-            statusBar()->showMessage("No radio port or address is set - enter it in "
-                                     "Station setup, then Save", 60000);
-            openSetup();
-        });
-    }
     layout_->finish();                  // restore the saved box arrangement
     // The SOLAR box answers to the DISPLAY tick, not to a saved box state:
     // after finish(), or restoreState() would have the last word.
@@ -4591,7 +4518,6 @@ MainWindow::~MainWindow() {
         radio_->setPtt(false);                   // never leave the rig keyed
         if (dvrAutoDig_) setDigitalMode(false);  // nor on line-in with mic parked
     }
-    radio_->leaveRadio();                        // speaker on, streams off
     saveBandMemory();                            // remember this band across runs
     if (iqRec_ && iqRec_->active()) iqRec_->stop();  // finalize the file
     if (replayThread_) {                         // same teardown-order rule

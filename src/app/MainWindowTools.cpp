@@ -4,9 +4,6 @@
 // function here (and a one-line call there) — buttons go on topLay2_,
 // never the first deck, or the window minimum outgrows the screen.
 #include "app/MainWindow.h"
-#if defined(Q_OS_WIN) && defined(HAVE_QTMULTIMEDIA)
-#include "audio/AudioIo.h"
-#endif
 #include <QAbstractSpinBox>
 #include <QAbstractSlider>
 #include <QAbstractItemView>
@@ -46,6 +43,9 @@
 #include "ui/SkimViewWindow.h"
 #include "ui/VoiceEqDialog.h"
 #include "ui/WinKeyerPanel.h"
+#include "ui/DarkDialog.h"
+#include "audio/AudioIo.h"
+#include <QFormLayout>
 // LIVE mic and the FreeDV window exist in every build (their slots are
 // wired unconditionally below); only the WDSP receive chain is optional.
 // Found by the Windows release job (no FFTW3 there), 2026-11-08.
@@ -1167,7 +1167,6 @@ void MainWindow::ensureCwWindow() {
         audioDec_ = new CwDecoder(48000.0, double(pitch), this);
         audioSrc_ = new AudioCwSource(audioDec_, this);
         audioSrc_->setTargetPitch(pitch);   // never notch the target
-        audioSrc_->setFeed(rxViaStream_);   // Omni RIP with the speaker muted
         ensureTuneModel();
         connect(audioDec_, &CwDecoder::textDecoded,
                 cwWin_, &CwWindow::appendRx, Qt::QueuedConnection);
@@ -1299,90 +1298,164 @@ void MainWindow::setupEqUi() {
     });
 }
 
-// SPKR (Omni VII over Ethernet): lit = the radio's own speaker is on and the
-// computer's RIP stream is off; dark = the computer plays the stream and the
-// speaker is muted. Remembered (radio/remoteSpeaker) for the next connect;
-// the light follows the radio's own ?C2O answer.
-void MainWindow::setupSpeakerUi() {
-    auto* btn = new QToolButton(topStrip_);
-    btn->setText("SPKR");
-    btn->setCheckable(true);
-    btn->setFocusPolicy(Qt::NoFocus);
-    btn->setStyleSheet(QString(kSideBtnStyle));
-    btn->setToolTip("Omni VII over Ethernet: listen on the radio's own "
-                    "speaker (lit)\nor on the computer (dark). The A volume "
-                    "slider is the radio's AF either way.");
-    btn->setEnabled(false);                  // until an Ethernet Omni connects
-    topLay2_->addWidget(btn);
-    connect(btn, &QToolButton::toggled, this, [this](bool on) {
-        ft8SpkrOverride_ = false;            // the operator's choice stands
-        QSettings().setValue("radio/remoteSpeaker", on);
-        radio_->setRadioSpeaker(on);
-        statusBar()->showMessage(on ? "SPKR: the radio's speaker on, computer audio off"
-                                    : "SPKR: computer audio on, the radio's speaker muted",
-                                 6000);
-    });
-    connect(radio_, &RadioController::radioSpeakerReported, this, [btn](bool on) {
-        const QSignalBlocker b(btn);
-        btn->setChecked(on);
-    });
-    spkrBtn_ = btn;
-    // The radio ear (CW reader, RTTY, tune bar) follows the same choice:
-    // speaker muted = the SignaLink hears nothing, so it takes the stream.
-    connect(radio_, &RadioController::rxAudioViaStream, this, [this](bool on) {
-        rxViaStream_ = on;
-        if (audioSrc_) audioSrc_->setFeed(on);
-    });
-    digSink_ = QSettings().value("radio/ripDigitalSink").toString().trimmed();
-    connect(radio_, &RadioController::rxAudioPcm, this,
-            [this](const QByteArray& p, int r) {
-        if (audioSrc_) audioSrc_->feedPcm(p, r);
-#if defined(Q_OS_WIN) && defined(HAVE_QTMULTIMEDIA)
-        // The same stream, unity gain, into the device WSJT-X/fldigi record
-        // from (normally a virtual cable). Follows the menu live.
-        auto* out = static_cast<AudioPlayback*>(digOut_);
-        if (out && digOutDev_ != digSink_) {
-            out->stop();
-            out->deleteLater();
-            digOut_ = out = nullptr;
-        }
-        if (digSink_.isEmpty()) return;
-        if (!out) {
-            out = new AudioPlayback(this);
-            if (!out->start(digSink_, r, 300)) {
-                out->deleteLater();
-                digSink_.clear();                // don't retry every packet
-                statusBar()->showMessage("Digital receive: \"" + digSink_ + "\" not found - "
-                                         "pick it again in SDR > TX audio (remote)", 15000);
-                digSink_.clear();                // don't retry every packet
-                return;
-            }
-            digOut_ = out;
-            digOutDev_ = digSink_;
-        }
-        out->write(p);
-#endif
-    });
+void MainWindow::refreshRadioAudioDevices() {
+    QSettings s;
+    const QString fallback = ClipDeck::radioAudioMatch();
+    const QString inMatch  = s.value("audio/accInput").toString().trimmed();
+    const QString outMatch = s.value("audio/accOutput").toString().trimmed();
+    const QString useIn    = inMatch.isEmpty()  ? fallback : inMatch;
+    const QString useOut   = outMatch.isEmpty() ? fallback : outMatch;
+    radioSource_     = ClipDeck::findSource(useIn);
+    radioSink_       = ClipDeck::findSink(useOut);
+    radioAudioMatch_ = useIn;
+    accInputLevel_   = std::clamp(s.value("audio/accInputLevel", 100).toInt(), 0, 100);
 }
 
-// FT8 over Ethernet: WSJT-X listens on the SignaLink, which hears nothing
-// while the Omni's speaker is muted (SPKR dark). FT8 on turns the speaker on
-// for it; FT8 off (button, or WSJT-X closing) puts back the operator's SPKR
-// choice — unless he pressed SPKR himself in the meantime.
-void MainWindow::ft8Speaker(bool on) {
-    if (on) {
-        if (!radio_->caps().remoteSpeaker || !rxViaStream_) return;
-        // Remote digital: WSJT-X hears the stream on its own device, so the
-        // radio speaker (which would stop the stream) stays as it is.
-        if (!digSink_.isEmpty()) return;
-        ft8SpkrOverride_ = true;
-        radio_->setRadioSpeaker(true);
-        statusBar()->showMessage("FT8: the radio's speaker on, so WSJT-X hears "
-                                 "the radio through the SignaLink", 8000);
-    } else if (ft8SpkrOverride_) {
-        ft8SpkrOverride_ = false;
-        radio_->setRadioSpeaker(QSettings().value("radio/remoteSpeaker", false).toBool());
-    }
+void MainWindow::setupAccAudioUi() {
+    auto* btn = new QToolButton(topStrip_);
+    btn->setText("ACC AUD");
+    btn->setFocusPolicy(Qt::NoFocus);
+    btn->setStyleSheet(QString(kSideBtnStyle));
+    btn->setToolTip("Select ACC / digital-mode audio input & output devices\n"
+                    "and rear line-in gain (*TI) for RTTY, FT8, FreeDV, DVR");
+    topLay2_->addSpacing(4);
+    topLay2_->addWidget(btn);
+    connect(btn, &QToolButton::clicked, this, &MainWindow::showAccAudioDialog);
+}
+
+void MainWindow::showAccAudioDialog() {
+    QDialog dlg(this);
+    dlg.setWindowTitle("ACC Audio (Digital Modes)");
+    dlg.setStyleSheet(darkDialogCss());
+    dlg.setMinimumWidth(460);
+
+    auto* root = new QVBoxLayout(&dlg);
+    auto* form = new QFormLayout;
+    form->setHorizontalSpacing(10);
+    form->setVerticalSpacing(8);
+
+    auto* inCombo = new QComboBox(&dlg);
+    inCombo->setEditable(true);
+    inCombo->setToolTip("Capture device receiving radio ACC/line-out audio (leave blank for auto match)");
+    auto* outCombo = new QComboBox(&dlg);
+    outCombo->setEditable(true);
+    outCombo->setToolTip("Playback device feeding radio ACC/line-in audio (leave blank for auto match)");
+
+    auto* resolvedLbl = new QLabel(&dlg);
+    resolvedLbl->setStyleSheet("color: #8fa3b8; font-size: 11px;");
+    resolvedLbl->setWordWrap(true);
+
+    auto updateResolved = [this, resolvedLbl] {
+        resolvedLbl->setText(QString("Active RX input:  %1\nActive TX output: %2")
+                                 .arg(radioSource_.isEmpty() ? "(not found)" : radioSource_)
+                                 .arg(radioSink_.isEmpty()   ? "(not found)" : radioSink_));
+    };
+
+    auto populate = [inCombo, outCombo] {
+        const QString curIn  = inCombo->currentText();
+        const QString curOut = outCombo->currentText();
+        inCombo->clear();
+        outCombo->clear();
+        inCombo->addItem(QString());
+        outCombo->addItem(QString());
+#ifdef HAVE_QTMULTIMEDIA
+        for (const QString& d : AudioCapture::inputDescriptions())  inCombo->addItem(d);
+        for (const QString& d : AudioPlayback::outputDescriptions()) outCombo->addItem(d);
+#else
+        for (const ClipDeck::Source& src : ClipDeck::sources()) inCombo->addItem(src.node);
+#endif
+        inCombo->setEditText(curIn);
+        outCombo->setEditText(curOut);
+    };
+
+    QSettings s;
+    populate();
+    inCombo->setEditText(s.value("audio/accInput").toString());
+    outCombo->setEditText(s.value("audio/accOutput").toString());
+
+    form->addRow("ACC Audio In (RX):", inCombo);
+    form->addRow("ACC Audio Out (TX):", outCombo);
+
+    // ACC / rear line-in gain (*TI, 0-100) with −/+ step buttons
+    auto* lvlRow = new QHBoxLayout;
+    lvlRow->setSpacing(4);
+    auto* lvlSl = new QSlider(Qt::Horizontal, &dlg);
+    lvlSl->setRange(0, 100);
+    lvlSl->setSingleStep(1);
+    lvlSl->setPageStep(5);
+    lvlSl->setValue(std::clamp(s.value("audio/accInputLevel", 100).toInt(), 0, 100));
+    auto* lvlVal = new QLabel(QString::number(lvlSl->value()), &dlg);
+    lvlVal->setFixedWidth(28);
+    lvlVal->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    auto makeStep = [&dlg, lvlSl](const char* txt, int delta) {
+        auto* b = new QToolButton(&dlg);
+        b->setText(QString::fromUtf8(txt));
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setFixedSize(20, 20);
+        b->setAutoRepeat(true);
+        b->setAutoRepeatDelay(350);
+        b->setAutoRepeatInterval(60);
+        b->setStyleSheet(
+            "QToolButton { background: #1c2430; border: 1px solid #2a3644;"
+            " border-radius: 3px; color: #c8d4e0; font-size: 11px; font-weight: bold;"
+            " padding: 0; }"
+            "QToolButton:hover { border-color: #4a5a6e; }"
+            "QToolButton:pressed { background: #2a3c52; }");
+        QObject::connect(b, &QToolButton::clicked, &dlg, [lvlSl, delta] {
+            lvlSl->setValue(lvlSl->value() + delta);
+        });
+        return b;
+    };
+    QObject::connect(lvlSl, &QSlider::valueChanged, &dlg, [lvlVal](int v) {
+        lvlVal->setText(QString::number(v));
+    });
+    lvlRow->addWidget(makeStep("\xe2\x88\x92", -1));
+    lvlRow->addWidget(lvlSl, 1);
+    lvlRow->addWidget(makeStep("+", +1));
+    lvlRow->addWidget(lvlVal);
+    form->addRow("ACC In Gain (*TI):", lvlRow);
+
+    root->addLayout(form);
+    auto* hint = new QLabel(
+        "Leave In/Out blank to use auto-match (Setup's \"Radio audio in\" / USB Audio).\n"
+        "Changes apply live to RTTY, FreeDV, DVR, and digital modes.", &dlg);
+    hint->setStyleSheet("color: #6f87a0; font-size: 10px;");
+    hint->setWordWrap(true);
+    root->addWidget(hint);
+    root->addWidget(resolvedLbl);
+    updateResolved();
+
+    auto* btns = new QHBoxLayout;
+    auto* refreshBtn = new QPushButton("Refresh Devices", &dlg);
+    auto* saveBtn = new QPushButton("Save", &dlg);
+    saveBtn->setDefault(true);
+    auto* cancelBtn = new QPushButton("Cancel", &dlg);
+    btns->addWidget(refreshBtn);
+    btns->addStretch(1);
+    btns->addWidget(saveBtn);
+    btns->addWidget(cancelBtn);
+    root->addLayout(btns);
+
+    QObject::connect(refreshBtn, &QPushButton::clicked, &dlg, populate);
+    QObject::connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(saveBtn, &QPushButton::clicked, &dlg, [&] {
+        QSettings st;
+        st.setValue("audio/accInput", inCombo->currentText().trimmed());
+        st.setValue("audio/accOutput", outCombo->currentText().trimmed());
+        st.setValue("audio/accInputLevel", lvlSl->value());
+        refreshRadioAudioDevices();
+        if (digital_) {
+            radio_->setAuxInputGain(accInputLevel_);
+        }
+        statusBar()->showMessage(
+            QString("ACC audio -> in: %1  |  out: %2  |  *TI %3")
+                .arg(radioSource_.isEmpty() ? "(not found)" : radioSource_)
+                .arg(radioSink_.isEmpty() ? "(not found)" : radioSink_)
+                .arg(accInputLevel_), 6000);
+        dlg.accept();
+    });
+
+    dlg.exec();
 }
 
 void MainWindow::lightWhile(QToolButton* b, QMenu* m, std::function<bool()> on) {
@@ -3107,7 +3180,6 @@ void MainWindow::setupWsjtxUi() {
                 again->start();
             }
             panel_->showFt8(false);
-            ft8Speaker(false);
             if (wsjtxOwnsDig_) {                    // only the DIG FT8 turned on
                 wsjtxOwnsDig_ = false;
                 if (digital_ && !winlinkActive_) setDigitalMode(false);
@@ -3124,7 +3196,6 @@ void MainWindow::setupWsjtxUi() {
             wsjtxOwnsDig_ = true;
             setDigitalMode(true);
         }
-        ft8Speaker(true);
         // Say so if WSJT-X comes up but its reports never reach us: the
         // light and DIG no longer need them, the FT8 logging still does.
         QTimer::singleShot(45000, this, [this] {
@@ -3135,24 +3206,18 @@ void MainWindow::setupWsjtxUi() {
                                      "UDP Server 224.0.0.1 port 2237", 15000);
         });
         QStringList started, missing;
-        const auto launch = [&](const QString& exe, const QString& name, qint64 pid,
-                                const QStringList& args) {
+        const auto launch = [&](const QString& exe, const QString& name, qint64 pid) {
             if (pid) { raisePid(pid); return; }
             // Started in its own folder (Windows programs expect that).
             if (exe.isEmpty()
-                || !QProcess::startDetached(exe, args, QFileInfo(exe).absolutePath())) {
+                || !QProcess::startDetached(exe, {}, QFileInfo(exe).absolutePath())) {
                 missing << name;
                 return;
             }
             started << name;
         };
-        // Remote (Omni over Ethernet, digital receive device set): WSJT-X's
-        // own "Omni-Remote" settings — virtual-cable audio — so the local
-        // SignaLink configuration stays as it is.
-        const bool remoteDig = radioDevUsed_.startsWith("udp:") && !digSink_.isEmpty();
-        launch(wsjtxExe(), "WSJT-X", wsPid,
-               remoteDig ? QStringList{"--rig-name", "Omni-Remote"} : QStringList{});
-        launch(gridTrackerLauncher(), "GridTracker", gtPid, {});
+        launch(wsjtxExe(), "WSJT-X", wsPid);
+        launch(gridTrackerLauncher(), "GridTracker", gtPid);
         QString msg = started.isEmpty() ? QStringLiteral("FT8 on: WSJT-X and GridTracker to the front, DIG on"
                                                          " (press again to turn FT8 off)")
                                         : "FT8 on: starting " + started.join(" + ") + ", DIG on";
@@ -3188,12 +3253,10 @@ void MainWindow::onWsjtxState(bool alive, bool transmitting) {
         if (liveMic_) setLiveMic(false);
         wsjtxOwnsDig_ = true;
         setDigitalMode(true);
-        ft8Speaker(true);
         statusBar()->showMessage("WSJT-X is running — DIG on (the SignaLink is its)", 6000);
     } else if (alive && liveMic_) {
         setLiveMic(false);
     } else if (!alive && wsjtxOwnsDig_) {
-        ft8Speaker(false);
         wsjtxOwnsDig_ = false;
         if (digital_ && !winlinkActive_) setDigitalMode(false);
         statusBar()->showMessage("WSJT-X closed — DIG off", 6000);

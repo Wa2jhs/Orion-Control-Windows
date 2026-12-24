@@ -250,6 +250,9 @@ private:
     static QString swrKey(const QString& ant, const QString& band);  // composite hash key
     QVector<PanadapterWidget::SwrRun> allSwrRuns() const;  // flattened for the history dialog
     void setDigitalMode(bool on);      // line-in for digital vs mic for voice
+    void setupAccAudioUi();            // ACC AUD button in TOOLS (digital in/out)
+    void refreshRadioAudioDevices();   // resolve radioSource_ / radioSink_ from QSettings
+    void showAccAudioDialog();         // ACC audio in/out + *TI level picker
     // WSJT-X (FT8 button, MainWindowTools.cpp): launch/raise/close WSJT-X +
     // GridTracker2; while WSJT-X is heard the console holds DIG and LIVE
     // stands down, while it transmits MOX/VK/over-air replay are refused.
@@ -427,8 +430,7 @@ private:
     // Winlink (AUDIO ▾ → Winlink): Pat drives the rig through :4532; the
     // console watches Pat's session and hands it the SignaLink.
     void setupWinlinkUi(QMenu* menu);    // SDR ▾ → Winlink (Pat + ARDOP)
-    void setupEqUi();
-    void setupSpeakerUi();               // SPKR: Omni Ethernet speaker vs RIP                    // EQ: the voice keyer EQ window
+    void setupEqUi();                    // EQ: the voice keyer EQ window
     // Sidebar buttons that light while a feature is on (SPOTS, SDR, SKIM,
     // ROT): re-read on the 1 s UI tick and whenever their menu closes.
     void lightWhile(QToolButton* b, QMenu* m, std::function<bool()> on);
@@ -536,19 +538,6 @@ private:
 
     // Manual tune carrier (TUNE with the internal tuner disabled).
     bool tuning_      = false;
-    bool radioTuning_ = false;                 // the radio's own TUNE (Omni Ethernet)
-    QToolButton* spkrBtn_ = nullptr;           // SPKR (setupSpeakerUi)
-    bool rxViaStream_ = false;                 // decoders hear the Omni's RIP
-    bool ft8SpkrOverride_ = false;             // FT8 turned the radio speaker on
-    // Remote digital (Omni Ethernet): the receive stream also plays, at
-    // unity, on a device WSJT-X/fldigi record from (radio/ripDigitalSink),
-    // and CAT PTT streams radio/tripSourceDigital instead of the mic.
-    QString digSink_;                          // empty = no digital receive out
-    QObject* digOut_ = nullptr;                // AudioPlayback (Windows)
-    QString digOutDev_;                        // the device digOut_ opened
-    QString pttSrcSave_;                       // tripSource while CAT keys
-    bool pttDigSwap_ = false;
-    void ft8Speaker(bool on);                  // ...and gives it back
     bool tunerOn_     = false;                 // internal tuner enable, from polling
     int  lastTxPwr_   = 50;                    // radio's PWR, for restore after tune
     Mode preTuneMode_ = Mode::USB;
@@ -566,6 +555,7 @@ private:
     // Digital/voice audio switching. Voice settings are learned
     // from the radio when entering digital, and persisted (defaults 51/2).
     bool digital_       = false;
+    int  accInputLevel_ = 100;         // Orion rear ACC/line-in gain (*TI, 0-100)
     int  lastMicGain_   = 51;                  // learned VOICE values (never 0 —
     int  lastSpeechProc_ = 2;                  // see the poisoning guards)
     int  micNow_        = 0;                   // radio's mic as last reported

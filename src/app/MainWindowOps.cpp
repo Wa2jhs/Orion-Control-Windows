@@ -71,7 +71,7 @@ void MainWindow::startManualTune() {
     if (txBar_->ampMode()) level = std::min(level, txBar_->ampLimit());
     radio_->setTxPower(level);
     if (rigMode_ != Mode::FM) radio_->setMode(Rx::Main, Mode::FM);
-    radio_->setTuneKey(true);
+    radio_->setPtt(true);
     tuneTimeout_->start();
     statusBar()->showMessage(
         QString("TUNE: %1 W carrier — click again to stop (auto-stop 15 s)").arg(level));
@@ -90,33 +90,15 @@ void MainWindow::dvrPlayOverAir(const QString& wav, int slot) {
         // monitor for this playback (TripAudio re-reads tripSource at every
         // key, so this is live); dvrStopped restores the operator's source.
         QSettings s;
-#ifdef Q_OS_WIN
-        // Windows has no TRIP_digital sink: the clip rides the same virtual
-        // cable as WSJT-X (play into the digital-receive device, stream from
-        // the digital-transmit one). That source also skips the mic's
-        // stream gain, which a normalized clip must not get. Without the
-        // cable set, keying would send dead air while the clip played on
-        // the PC speakers (found 2026-12-18 before the first try), so
-        // playVoiceSlot refuses until both are set.
-        const QString clipSink = s.value("radio/ripDigitalSink").toString().trimmed();
-        const QString clipSrc = s.value("radio/tripSourceDigital").toString().trimmed();
-#else
-        const QString clipSink = QStringLiteral("TRIP_digital");
-        const QString clipSrc = QStringLiteral("TRIP_digital.monitor");
-#endif
         dvrTripSrcSave_ = s.value("radio/tripSource").toString();
-        s.setValue("radio/tripSource", clipSrc);
+        s.setValue("radio/tripSource", "TRIP_digital.monitor");
         dvrAutoDig_ = false;                       // no line-in gain dance
         dvrTxPlayback_ = true;
-        radio_->setPtt(true);                      // TRIP starts on the source
+        radio_->setPtt(true);                      // TRIP starts on the monitor
         txBar_->showDvrPlaying(slot, true);
-        QTimer::singleShot(300, this, [this, wav, clipSink] {
+        QTimer::singleShot(300, this, [this, wav] {
             if (!dvrTxPlayback_) return;           // aborted while arming
-            if (!dvr_->play(wav, clipSink, 400)) { // device refused: never
-                statusBar()->showMessage(          // sit keyed on dead air
-                    "VK: could not open " + clipSink + " — un-keyed");
-                dvrStopped();
-            }
+            dvr_->play(wav, QStringLiteral("TRIP_digital"));
         });                                        // finished() -> dvrStopped
         return;
     }
@@ -128,9 +110,8 @@ void MainWindow::dvrPlayOverAir(const QString& wav, int slot) {
     txBar_->showDvrPlaying(slot, true);
     QTimer::singleShot(300, this, [this, wav] {
         if (!dvrTxPlayback_) return;               // aborted while arming
-        if (!dvr_->play(wav, radioSink_))          // a refused device
-            dvrStopped();                          // un-keys at once
-    });                                            // else finished() -> dvrStopped
+        dvr_->play(wav, radioSink_);               // a start failure lands in
+    });                                            // finished() -> dvrStopped
 }
 
 // The clip deck went idle — a take or playback ended on its own or by a
@@ -553,16 +534,6 @@ bool MainWindow::playVoiceSlot(int slot) {
                 "Digital) — the keyed radio takes the Ethernet stream");
             return false;
         }
-#ifdef Q_OS_WIN
-        const QSettings cs;
-        if (cs.value("radio/ripDigitalSink").toString().trimmed().isEmpty()
-            || cs.value("radio/tripSourceDigital").toString().trimmed().isEmpty()) {
-            statusBar()->showMessage(
-                "VK: set TX audio (remote) ▸ Digital transmit from and Digital "
-                "receive to (the virtual cable) — the clip goes out through it");
-            return false;
-        }
-#endif
     } else if (radioSink_.isEmpty()) {
         statusBar()->showMessage(
             "DVR: radio sound device (SignaLink) not found");
@@ -589,17 +560,10 @@ bool MainWindow::stopVoicePlayback() {
 }
 
 void MainWindow::stopManualTune() {
-    if (radioTuning_) {                             // the radio's own TUNE
-        radioTuning_ = false;
-        tuneTimeout_->stop();
-        radio_->setRadioTune(false);                // radioTuneEnded follows
-        txBar_->showTuneActive(false);
-        return;
-    }
     if (!tuning_) return;
     tuning_ = false;
     tuneTimeout_->stop();
-    radio_->setTuneKey(false);                      // drop the carrier FIRST
+    radio_->setPtt(false);                          // drop the carrier FIRST
     if (preTuneMode_ != Mode::FM) applyMode(preTuneMode_);
     radio_->setTxPower(preTunePwr_);
     txBar_->showTxPower(preTunePwr_);
@@ -814,7 +778,7 @@ void MainWindow::showSwrMenu(const QPoint& globalPos) {
 }
 
 void MainWindow::startSwrSweep(bool wholeBand) {
-    if (swrSweeping_ || tuning_ || radioTuning_ || dvrTxPlayback_) {
+    if (swrSweeping_ || tuning_ || dvrTxPlayback_) {
         statusBar()->showMessage("SWR sweep: transmitter is busy", 5000);
         return;
     }
@@ -1316,10 +1280,10 @@ void MainWindow::setDigitalMode(bool on) {
         digital_ = true;                            // (gates the "learn" slots)
         radio_->setMicGain(0);
         radio_->setSpeechProc(0);
-        radio_->setAuxInputGain(100);
+        radio_->setAuxInputGain(accInputLevel_);
         txBar_->showMicGain(0);        // readout matches the radio (was stuck
         txBar_->showSpeechProc(0);     // on the remembered voice value)
-        statusBar()->showMessage("DIGITAL: line-in 100, mic/speech off");
+        statusBar()->showMessage(QString("DIGITAL: line-in %1, mic/speech off").arg(accInputLevel_));
     } else {
         digital_ = false;
         if (lastMicGain_ <= 0) {
