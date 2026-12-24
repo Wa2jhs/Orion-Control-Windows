@@ -68,7 +68,7 @@ public:
                                                   // has no TX EQ/rolloff over CAT)
     void setAuxInputGain(int pct);                // *TI<0-100> (rear line input)
     void setMonitor(int pct);                     // *TO<0-100> (TX audio monitor)
-    void setAfVolume(Rx rx, int pct);             // *UM/*US (percent -> 0-255 byte)
+    void setAfVolume(Rx rx, int val);             // *UM/*US (native 0-255 byte)
     // Audio routing: what each output carries — left phone, right phone,
     // speaker; letters 'M' main / 'S' sub / 'B' both. One VFO per ear for
     // split work = *UCMS<spk>.

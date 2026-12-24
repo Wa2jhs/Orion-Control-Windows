@@ -27,14 +27,7 @@ struct CapabilityProfile {
     bool  catCwControls    = false;  // CW & keyer group (sidetone level/pitch,
                                      // QSK delay, envelope). Orion only.
     bool  catCwKeying      = false;  // can key CW over CAT ("/c"). Orion v3.
-                                     // Omni VII over Ethernet (*C2K).
-    bool  catCwBuffer      = false;  // the radio reports its CW type-ahead
-                                     // buffer (queryCwBuffer). Omni VII.
-    bool  remoteSpeaker    = false;  // SPKR: radio speaker vs the computer's
-                                     // stream (Omni VII over Ethernet, *C2O)
-    bool  radioTune        = false;  // TUNE = the radio's own front-panel
-                                     // TUNE cycle (setRadioTune). Omni VII
-                                     // over Ethernet (*C2A).
+    int   afVolumeMax      = 100;    // AF volume scale: Orion native 0-255, Omni VII 0-100
 };
 
 // Radio-agnostic control surface + report signals. Drivers override what
@@ -52,10 +45,6 @@ public:
     // Why open() last failed, in words fit for the status bar; empty when
     // the driver has nothing more specific than "it failed".
     virtual QString lastError() const { return {}; }
-    // The console is quitting: put back what it changed in the radio for
-    // its own use, so the next program (or the front panel) finds the
-    // radio as it expects. Default: nothing to put back.
-    virtual void leaveRadio() {}
 
     // Tuning / mode / receive filter.
     virtual void setFrequencyHz(Rx, uint64_t) {}
@@ -103,16 +92,6 @@ public:
     virtual void setMonitor(int) {}
     virtual void setTunerEnabled(bool) {}
     virtual void startTune() {}
-    // The radio's own TUNE (caps().radioTune): a plain carrier at the
-    // radio's tune power, no mode/drive/PTT from the console. on=false stops
-    // it; radioTuneEnded() fires whenever the cycle is over, however it ended.
-    virtual void setRadioTune(bool /*on*/) {}
-    // The TUNE carrier's key (manual tune / SWR sweep). PTT on most radios;
-    // the Omni over Ethernet keys the way Ten-Tec OnePlug does.
-    virtual void setTuneKey(bool on) { setPtt(on); }
-    // SPKR: true = listen on the radio's own speaker (computer stream off),
-    // false = the computer plays the stream and the speaker is muted.
-    virtual void setRadioSpeaker(bool /*on*/) {}
     virtual void queryTxPower() {}
     virtual void queryTxAudio() {}
     virtual void queryTxFilter() {}
@@ -150,11 +129,6 @@ public:
     virtual void sendCwChar(char c) {}
     virtual void setCwKeyerEnabled(bool on) {}
     virtual void setCwKeyerSpeed(int wpm) {}
-    // Omni VII: ask how full the internal keyer's type-ahead buffer is;
-    // the answer comes back as cwBufferReported (the raw count -- the
-    // programmer's reference contradicts itself on whether it is slots
-    // free or characters waiting, so OmniKeyer calibrates it while idle).
-    virtual void queryCwBuffer() {}
 
     // Audio outputs.
     virtual void setAfVolume(Rx, int /*pct*/) {}
@@ -211,12 +185,6 @@ signals:
     void afVolumeReported(Rx rx, int pct);
     void audioRoutingReported(char left, char right, char speaker);
     void tunerReported(bool on);
-    void radioTuneEnded(const QString& why);  // setRadioTune cycle over
-    void radioSpeakerReported(bool on);        // radio's speaker audible
-    // The radio's receive audio arrives over the network (Omni RIP) and the
-    // speaker is muted: decoders must take rxAudioPcm, not the sound card.
-    void rxAudioViaStream(bool on);
-    void rxAudioPcm(const QByteArray& s16, int rateHz);
     void vfoAssignmentReported(char mainRx, char subRx, char tx);
     void antennaRoutingReported(char ant1, char ant2, char rxAnt);
     void antennaReported(int sel);           // Omni *C1V selection 0..3
@@ -230,7 +198,6 @@ signals:
     void cwKeyerSpeedReported(int wpm);      // read-only: the RADIO's keyer,
     void cwKeyerWeightReported(int pct);     // not the WinKeyer's speed pot
     void cwKeyerEnabledReported(bool on);
-    void cwBufferReported(int raw);          // Omni VII ?C2K, see queryCwBuffer
 };
 
 } // namespace ttc

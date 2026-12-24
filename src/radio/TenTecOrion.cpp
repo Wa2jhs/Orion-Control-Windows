@@ -24,6 +24,7 @@ TenTecOrion::TenTecOrion(QObject* parent) : RadioController(parent) {
     caps_.needsHwHandshake = false;
     caps_.catCwControls    = true;    // whole CW group answers (live 2026-08-23)
     caps_.catCwKeying      = true;    // "/c" keys (ear-verified 2026-08-23)
+    caps_.afVolumeMax      = 255;     // native 0-255 byte scale on *UM/*US
 
     connect(&serial_, &SerialPort::lineReceived, this, &TenTecOrion::onLine);
 }
@@ -155,11 +156,10 @@ void TenTecOrion::querySpeechProc()      { send("?TS"); }
 void TenTecOrion::queryMicGain()         { send("?TM"); }
 void TenTecOrion::setAuxInputGain(int p) { send("*TI" + QByteArray::number(clampi(p, 0, 100))); }
 void TenTecOrion::setMonitor(int pct)    { send("*TO" + QByteArray::number(clampi(pct, 0, 100))); }
-void TenTecOrion::setAfVolume(Rx rx, int pct) {
-    // Docs claim 0-100 but the real scale is a byte: *UM100 lands at ~40% of
-    // max audio (100/255), measured on the v3 radio. Map percent -> 0-255.
+void TenTecOrion::setAfVolume(Rx rx, int val) {
+    // Real scale on v3 firmware is a native 0-255 byte (*UM100 ≈ 40% volume).
     send(QByteArray("*U") + (rx == Rx::Main ? 'M' : 'S')
-         + QByteArray::number(clampi(pct, 0, 100) * 255 / 100));
+         + QByteArray::number(clampi(val, 0, 255)));
 }
 
 void TenTecOrion::queryAfVolume(Rx rx) {
@@ -264,7 +264,7 @@ void TenTecOrion::queryAgcHang(Rx rx) {
 
 void TenTecOrion::setAgcDecay(Rx rx, int rate) {
     send(QByteArray("*R") + rxLetter(rx) + "AD"
-         + QByteArray::number(clampi(rate, 5, 500)));
+         + QByteArray::number(clampi(rate, 1, 500)));
 }
 
 void TenTecOrion::queryAgcDecay(Rx rx) {
@@ -401,16 +401,16 @@ void TenTecOrion::onLine(const QByteArray& line) {
         }
         if ((line[2] == 'M' || line[2] == 'S' || line[2] == 'B')
             && parseLeadingInt(line.mid(3), v) && v >= 0 && v <= 255) {
-            const int pct = static_cast<int>(v * 100 / 255);   // byte -> percent
-            if (line[2] != 'S') emit afVolumeReported(Rx::Main, pct);
-            if (line[2] != 'M') emit afVolumeReported(Rx::Sub, pct);
+            const int vol = static_cast<int>(v);               // native 0-255 byte
+            if (line[2] != 'S') emit afVolumeReported(Rx::Main, vol);
+            if (line[2] != 'M') emit afVolumeReported(Rx::Sub, vol);
             // Combined form @UM<m>S<s> (documented "both" response).
             if (line[2] == 'M') {
                 const int sPos = line.indexOf('S', 3);
                 qlonglong v2 = 0;
                 if (sPos > 0 && parseLeadingInt(line.mid(sPos + 1), v2)
                     && v2 >= 0 && v2 <= 255)
-                    emit afVolumeReported(Rx::Sub, static_cast<int>(v2 * 100 / 255));
+                    emit afVolumeReported(Rx::Sub, static_cast<int>(v2));
             }
         }
         return;
