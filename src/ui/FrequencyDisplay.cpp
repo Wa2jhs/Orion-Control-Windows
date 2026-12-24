@@ -14,20 +14,21 @@ namespace {
 constexpr uint64_t kMinHz = 100000;      // Orion RX range sanity
 constexpr uint64_t kMaxHz = 60000000;
 constexpr int kMarginX = 6;
+constexpr double kWideX = 1.06;          // slightly wider horizontal cells (same height)
 // Cell layout: [10M][1M] . [100k][10k][1k] . [100][10][1]
 constexpr uint64_t kPlace[8] = {10000000, 1000000, 100000, 10000, 1000, 100, 10, 1};
 } // namespace
 
 int FrequencyDisplay::cellW() const {
-    return static_cast<int>(19 * scale_ + 0.5);
+    return static_cast<int>(19 * scale_ * kWideX + 0.5);
 }
 
 int FrequencyDisplay::hzCellW() const {
-    return static_cast<int>(12 * scale_ + 0.5);
+    return static_cast<int>(12 * scale_ * kWideX + 0.5);
 }
 
 int FrequencyDisplay::dotW() const {
-    return static_cast<int>(9 * scale_ + 0.5);
+    return static_cast<int>(9 * scale_ * kWideX + 0.5);
 }
 
 // Width of digit cell i: MHz/kHz cells are cellW wide, the Hz group
@@ -83,7 +84,7 @@ void FrequencyDisplay::setBadge(const QString& t) {
 }
 
 void FrequencyDisplay::setLargeDigits(bool on) {
-    const double s = on ? 1.25 : 1.0;
+    const double s = on ? 1.65 : 1.0;
     if (s == scale_) return;
     scale_ = s;
     applyGeometry();

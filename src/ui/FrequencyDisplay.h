@@ -61,7 +61,7 @@ private:
     QString  badge_;
     QColor   accent_;                       // MHz/kHz digit color
     bool     isTx_ = false;                 // set by setTxRole, never inferred
-    double   scale_ = 1.0;                  // 1.25 when large digits are on
+    double   scale_ = 1.0;                  // 1.65 when large digits are on
     int      digitTop_ = 0;                 // y offset of the digit row
     QLineEdit* edit_ = nullptr;
 };

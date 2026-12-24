@@ -377,7 +377,7 @@ private:
     int   dragStartShift_ = 0;                     // view shift at divider grab
 
     int fullSpanHz_ = 250000;                      // what the SDR captures
-    int viewSpanHz_ = 250000;                      // what we display (zoom)
+    int viewSpanHz_ = 100000;                      // what we display (zoom)
     int dialOffsetHz_ = 0;                         // LO minus dial (offset tuning)
     int viewShiftHz_ = 0;                          // view center rel dial (CTUN)
     void clampViewShift();                         // keep the view inside the capture

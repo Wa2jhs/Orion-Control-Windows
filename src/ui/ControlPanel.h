@@ -41,7 +41,7 @@ signals:
     void agcSelected(char agc);           // 'F','M','S','P','O'
     void agcThresholdChanged(int uv);     // programmable-AGC threshold slider
     void agcHangChanged(int tenths);      // hang time, tenths of a second (0 = off)
-    void agcDecayChanged(int rate);       // decay rate (radio min 5)
+    void agcDecayChanged(int rate);       // decay rate (1..500)
     void attenSelected(int step);         // 0..3 = off/6/12/18 dB
     void preampToggled(bool on);          // front-end preamp
     void rfGainChanged(int gain);         // 0..100, coalesced while sliding
@@ -92,7 +92,8 @@ public slots:
     void setWeather(const QString& text, const QString& tip);  // clock's 3rd line        // DISPLAY "Clock" checkbox
 
 private:
-    QWidget* makeDspRow(const QString& name, QSlider*& slider, QLabel*& value);
+    QWidget* makeDspRow(const QString& name, QSlider*& slider, QLabel*& value,
+                        bool stepButtons = false);
 
     QButtonGroup* bandGroup_  = nullptr;
     QLabel*       stackLbl_   = nullptr;

@@ -9,6 +9,7 @@
 #include <QSpinBox>
 #include <QStyle>
 #include <QTimer>
+#include <QToolButton>
 #include <algorithm>
 
 namespace ttc {
@@ -24,13 +25,13 @@ TxBar::TxBar(QWidget* parent) : QWidget(parent) {
         QLabel[valueLabel="true"] { color: #c8d4e0; font-weight: normal; font-size: 11px; }
         QPushButton { background: #1c2430; color: #c8d4e0; border: 1px solid #2a3644;
                       border-radius: 3px; font-size: 11px; min-height: 24px;
-                      padding: 0 10px; }
+                      padding: 0 6px; }
         QPushButton:hover { background: #26303e; }
         QPushButton:checked { background: #2b5c8a; color: #ffffff; border-color: #3f7cb4; }
         QPushButton#amp:checked { background: #8a5c2b; border-color: #b47c3f; }
-        QPushButton#prof { padding: 0 7px; font-size: 10px; border-radius: 8px; }
+        QPushButton#prof { padding: 0 5px; font-size: 10px; border-radius: 8px; }
         QPushButton#prof:checked { background: #1f7a45; border-color: #3ecf7a; }
-        QPushButton#dvr { padding: 0 7px; font-size: 10px; border-radius: 8px; }
+        QPushButton#dvr { padding: 0 5px; font-size: 10px; border-radius: 8px; }
         QPushButton#dvr[dvrState="tx"]   { background: #8a2727; color: #ffffff;
                                            border-color: #e05d5d; }
         QPushButton#dvr[dvrState="rec"]  { background: #1f4f8a; color: #ffffff;
@@ -48,8 +49,8 @@ TxBar::TxBar(QWidget* parent) : QWidget(parent) {
     )");
 
     auto* lay = new QHBoxLayout(this);
-    lay->setContentsMargins(8, 2, 8, 2);
-    lay->setSpacing(6);
+    lay->setContentsMargins(6, 2, 6, 2);
+    lay->setSpacing(4);
     // The bar is a row of SECTIONS (power, tune, mic/TX audio, profiles,
     // DVR/voice keyer, LIVE), each its own sub-row with the bar's spacing,
     // so a layout can lift one out whole (the Panel layout's sidebar) while
@@ -57,17 +58,51 @@ TxBar::TxBar(QWidget* parent) : QWidget(parent) {
     QHBoxLayout* cur = nullptr;
     const auto section = [&](Section id) {
         auto* sec = new QHBoxLayout;
-        sec->setSpacing(6);
+        sec->setSpacing(4);
         lay->addLayout(sec);
         sections_[id] = sec;
         return sec;
     };
 
+    auto addWithSteps = [this](QHBoxLayout* sec, QSlider* sl, int step, const char* name) {
+        auto* row = new QHBoxLayout;
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(1);
+        auto makeBtn = [this, sl, name](const char* txt, int delta) {
+            auto* b = new QToolButton;
+            b->setText(QString::fromUtf8(txt));
+            b->setFocusPolicy(Qt::NoFocus);
+            b->setFixedSize(18, 18);
+            b->setAutoRepeat(true);
+            b->setAutoRepeatDelay(350);
+            b->setAutoRepeatInterval(60);
+            b->setToolTip(QString("%1 %2 by %3")
+                              .arg(delta < 0 ? "Decrease" : "Increase")
+                              .arg(name).arg(std::abs(delta)));
+            b->setStyleSheet(
+                "QToolButton { background: #1c2430; border: 1px solid #2a3644;"
+                " border-radius: 3px; color: #c8d4e0; font-size: 11px; font-weight: bold;"
+                " padding: 0; }"
+                "QToolButton:hover { border-color: #4a5a6e; }"
+                "QToolButton:pressed { background: #2a3c52; }");
+            connect(b, &QToolButton::clicked, this, [sl, delta] {
+                if (sl->isEnabled()) sl->setValue(sl->value() + delta);
+            });
+            return b;
+        };
+        row->addWidget(makeBtn("\xe2\x88\x92", -step));
+        row->addWidget(sl);
+        row->addWidget(makeBtn("+", +step));
+        sec->addLayout(row);
+    };
+
     cur = section(Power);
     cur->addWidget(new QLabel("PWR"));
     pwr_ = makeSlider("PWR", pwrVal_, pwrTx_, pendPwr_, &TxBar::txPowerChanged);
-    pwr_->setFixedWidth(120);
-    cur->addWidget(pwr_);
+    pwr_->setSingleStep(1);
+    pwr_->setPageStep(5);
+    pwr_->setFixedWidth(76);
+    addWithSteps(cur, pwr_, 1, "PWR");
     cur->addWidget(pwrVal_);
 
     ampBtn_ = new QPushButton("AMP");
@@ -93,7 +128,7 @@ TxBar::TxBar(QWidget* parent) : QWidget(parent) {
         emit ampModeChanged(ampBtn_->isChecked(), lim);
     });
 
-    lay->addSpacing(8);
+    lay->addSpacing(4);
     cur = section(Tune);
     tuneBtn_ = new QPushButton("TUNE");
     tuneBtn_->setCheckable(true);                  // latches while the carrier is up
@@ -143,28 +178,33 @@ TxBar::TxBar(QWidget* parent) : QWidget(parent) {
     connect(tunerBtn_, &QPushButton::toggled, this,
             [this](bool on) { emit tunerEnableToggled(on); });
 
-    lay->addSpacing(8);
+    lay->addSpacing(4);
     cur = section(Audio);
     cur->addWidget(new QLabel("MIC"));
     mic_ = makeSlider("MIC", micVal_, micTx_, pendMic_, &TxBar::micGainChanged);
-    cur->addWidget(mic_);
+    mic_->setSingleStep(1);
+    mic_->setPageStep(5);
+    mic_->setFixedWidth(66);
+    addWithSteps(cur, mic_, 1, "MIC");
     cur->addWidget(micVal_);
 
     // TX audio shaping: the Orion's whole CAT-visible surface is the TX
     // filter bandwidth (900-3900 Hz continuous, hi-cut in effect — the low
     // corner is fixed in firmware, no EQ/rolloff commands exist) and the
     // speech processor level.
-    cur->addSpacing(8);
+    cur->addSpacing(4);
     cur->addWidget(new QLabel("TX BW"));
     txbw_ = makeSlider("TXBW", txbwVal_, txbwTx_, pendTxbw_, &TxBar::txFilterChanged);
     {
         const QSignalBlocker b(txbw_);             // range change must not command
         txbw_->setRange(900, 3900);                // the radio before its state is in
         txbw_->setSingleStep(50);
+        txbw_->setPageStep(100);
     }
+    txbw_->setFixedWidth(66);
     txbw_->setToolTip("SSB transmit filter bandwidth (Orion range 900-3900 Hz)");
     txbwVal_->setFixedWidth(32);
-    cur->addWidget(txbw_);
+    addWithSteps(cur, txbw_, 50, "TX BW");
     cur->addWidget(txbwVal_);
 
     cur->addWidget(new QLabel("PROC"));
@@ -172,17 +212,19 @@ TxBar::TxBar(QWidget* parent) : QWidget(parent) {
     {
         const QSignalBlocker b(proc_);
         proc_->setRange(0, 9);
+        proc_->setSingleStep(1);
+        proc_->setPageStep(1);
     }
-    proc_->setFixedWidth(56);
+    proc_->setFixedWidth(44);
     proc_->setToolTip("Speech processor level (0 = off)");
     connect(proc_, &QSlider::valueChanged, this,   // after makeSlider's handler:
             [this](int v) { if (v == 0) procVal_->setText("OFF"); });
-    cur->addWidget(proc_);
+    addWithSteps(cur, proc_, 1, "PROC");
     cur->addWidget(procVal_);
 
     // TX profiles: one click mid-pileup, no popup. The lit button shows the
     // active profile; touching any TX slider clears it (settings have drifted).
-    lay->addSpacing(10);
+    lay->addSpacing(4);
     cur = section(Profiles);
     static const char* kProfNames[4] = {"RAG", "DX", "CONT", "ESSB"};
     static const char* kProfTips[4]  = {"normal ragchew", "DX / pileup",
@@ -217,7 +259,7 @@ TxBar::TxBar(QWidget* parent) : QWidget(parent) {
     // blue = recording, green = speakers (operator's scheme, 2026-10-14). Buttons only emit intents —
     // MainWindow lights them back through showDvr*() once the deck confirms,
     // so a click can never show a state the audio engine isn't actually in.
-    lay->addSpacing(10);
+    lay->addSpacing(4);
     cur = section(Voice);
     cur->addWidget(new QLabel("DVR"));
     recBtn_ = new QPushButton("REC");
@@ -269,7 +311,7 @@ TxBar::TxBar(QWidget* parent) : QWidget(parent) {
     }
     // LIVE: the PC mic through the voice chain into the SignaLink, the
     // radio on its line input; the operator keys with his own PTT.
-    lay->addSpacing(6);
+    lay->addSpacing(4);
     cur = section(Live);
     liveBtn_ = new QPushButton("LIVE");
     liveBtn_->setObjectName("live");

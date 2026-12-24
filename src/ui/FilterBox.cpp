@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/FilterBox.h"
 
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -24,7 +25,7 @@ QVector<int> FilterBox::presetsFor(Mode m) {
         // (audio) widths, half of those, plus the radio's 9000 ceiling.
         case Mode::AM:  return {3000, 4500, 6000, 9000};
         case Mode::FM:  return {6000};
-        default:        return {1800, 2100, 2400, 2700, 3000};
+        default:        return {1800, 2400, 2800, 3000, 3200, 3600, 4000, 6000};
     }
 }
 
@@ -52,9 +53,10 @@ FilterBox::FilterBox(QWidget* parent) : QWidget(parent) {
     head->addWidget(pbtBtn_);
     v->addLayout(head);
     row_ = new QWidget;
-    new QHBoxLayout(row_);
-    row_->layout()->setContentsMargins(0, 0, 0, 0);
-    row_->layout()->setSpacing(4);
+    auto* grid = new QGridLayout(row_);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(4);
+    grid->setVerticalSpacing(4);
     v->addWidget(row_);
     rebuild();
 }
@@ -62,9 +64,16 @@ FilterBox::FilterBox(QWidget* parent) : QWidget(parent) {
 void FilterBox::rebuild() {
     for (auto* b : btns_) delete b;
     btns_.clear();
+    delete row_->layout();
     widths_ = presetsFor(mode_);
-    auto* l = static_cast<QHBoxLayout*>(row_->layout());
-    for (int w : widths_) {
+    auto* l = new QGridLayout(row_);
+    l->setContentsMargins(0, 0, 0, 0);
+    l->setHorizontalSpacing(4);
+    l->setVerticalSpacing(4);
+    const int n = widths_.size();
+    const int cols = (n <= 5) ? qMax(1, n) : (n + 1) / 2;
+    for (int i = 0; i < n; ++i) {
+        const int w = widths_[i];
         auto* b = new QPushButton(label(w));
         b->setCheckable(true);
         b->setFocusPolicy(Qt::NoFocus);
@@ -77,7 +86,7 @@ void FilterBox::rebuild() {
             if (!locked_) emit widthRequested(w);
             refreshLabel();     // snap the lit button back to the real width
         });
-        l->addWidget(b);
+        l->addWidget(b, i / cols, i % cols);
         btns_.push_back(b);
     }
     refreshLabel();

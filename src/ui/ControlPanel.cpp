@@ -10,6 +10,7 @@
 #include <QPushButton>
 #include <QSlider>
 #include <QTimer>
+#include <QToolButton>
 #include <algorithm>
 #include <QVBoxLayout>
 
@@ -224,7 +225,32 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
         row->addWidget(c);
         sl = new QSlider(Qt::Horizontal);
         sl->setRange(lo, hi);
+        sl->setSingleStep(1);
+        sl->setPageStep(5);
+        auto makeStep = [this, &sl, cap](const char* txt, int delta) {
+            auto* b = new QToolButton;
+            b->setText(QString::fromUtf8(txt));
+            b->setFocusPolicy(Qt::NoFocus);
+            b->setFixedSize(20, 20);
+            b->setAutoRepeat(true);
+            b->setAutoRepeatDelay(350);
+            b->setAutoRepeatInterval(60);
+            b->setToolTip(QString("%1 %2 by 1").arg(delta < 0 ? "Decrease" : "Increase").arg(cap));
+            b->setStyleSheet(
+                "QToolButton { background: #1c2430; border: 1px solid #2a3644;"
+                " border-radius: 3px; color: #c8d4e0; font-size: 11px; font-weight: bold;"
+                " padding: 0; }"
+                "QToolButton:hover { border-color: #4a5a6e; }"
+                "QToolButton:pressed { background: #2a3c52; }");
+            QSlider* target = sl;
+            connect(b, &QToolButton::clicked, this, [target, delta] {
+                if (target->isEnabled()) target->setValue(target->value() + delta);
+            });
+            return b;
+        };
+        row->addWidget(makeStep("\xe2\x88\x92", -1));
         row->addWidget(sl, 1);
+        row->addWidget(makeStep("+", +1));
         val = new QLabel("--");
         val->setFixedWidth(46);
         val->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -245,7 +271,7 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
               agcThrTx_, pendAgcThr_, &ControlPanel::agcThresholdChanged);
     agcSubRow("HNG", agcHang_, agcHangVal_, 0, 100,      // tenths of a second
               agcHangTx_, pendAgcHang_, &ControlPanel::agcHangChanged);
-    agcSubRow("DCY", agcDecay_, agcDecayVal_, 5, 500,
+    agcSubRow("DCY", agcDecay_, agcDecayVal_, 1, 500,
               agcDecayTx_, pendAgcDecay_, &ControlPanel::agcDecayChanged);
     connect(agcThr_, &QSlider::valueChanged, this,
             [this](int v) { agcThrVal_->setText(QString("%1 µV").arg(v)); });
@@ -284,13 +310,38 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     auto* rfBox = makeGroup("RF GAIN");
     auto* rfRow = new QHBoxLayout(rfBox);
     rfRow->setContentsMargins(0, 4, 0, 0);
+    rfRow->setSpacing(4);
     rfGain_ = new QSlider(Qt::Horizontal);
     rfGain_->setRange(0, 100);
+    rfGain_->setSingleStep(1);
+    rfGain_->setPageStep(5);
     rfGain_->setValue(100);
+    auto makeRfStep = [this](const char* txt, int delta) {
+        auto* b = new QToolButton;
+        b->setText(QString::fromUtf8(txt));
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setFixedSize(20, 20);
+        b->setAutoRepeat(true);
+        b->setAutoRepeatDelay(350);
+        b->setAutoRepeatInterval(60);
+        b->setToolTip(delta < 0 ? "Decrease RF gain by 1" : "Increase RF gain by 1");
+        b->setStyleSheet(
+            "QToolButton { background: #1c2430; border: 1px solid #2a3644;"
+            " border-radius: 3px; color: #c8d4e0; font-size: 11px; font-weight: bold;"
+            " padding: 0; }"
+            "QToolButton:hover { border-color: #4a5a6e; }"
+            "QToolButton:pressed { background: #2a3c52; }");
+        connect(b, &QToolButton::clicked, this, [this, delta] {
+            if (rfGain_->isEnabled()) rfGain_->setValue(rfGain_->value() + delta);
+        });
+        return b;
+    };
     rfGainVal_ = new QLabel("100");
     rfGainVal_->setFixedWidth(26);
     rfGainVal_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    rfRow->addWidget(makeRfStep("\xe2\x88\x92", -1));
     rfRow->addWidget(rfGain_);
+    rfRow->addWidget(makeRfStep("+", +1));
     rfRow->addWidget(rfGainVal_);
     lay->addWidget(rfBox);
     groups_[RfGain] = rfBox;
@@ -320,7 +371,33 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     pbt_->setRange(-2000, 2000);
     pbt_->setSingleStep(10);
     pbt_->setPageStep(100);
-    pbtCol->addWidget(pbt_);
+    auto makePbtStep = [this](const char* txt, int delta) {
+        auto* b = new QToolButton;
+        b->setText(QString::fromUtf8(txt));
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setFixedSize(20, 20);
+        b->setAutoRepeat(true);
+        b->setAutoRepeatDelay(350);
+        b->setAutoRepeatInterval(60);
+        b->setToolTip(delta < 0 ? "Shift PBT down by 10 Hz" : "Shift PBT up by 10 Hz");
+        b->setStyleSheet(
+            "QToolButton { background: #1c2430; border: 1px solid #2a3644;"
+            " border-radius: 3px; color: #c8d4e0; font-size: 11px; font-weight: bold;"
+            " padding: 0; }"
+            "QToolButton:hover { border-color: #4a5a6e; }"
+            "QToolButton:pressed { background: #2a3c52; }");
+        connect(b, &QToolButton::clicked, this, [this, delta] {
+            if (pbt_->isEnabled()) pbt_->setValue(pbt_->value() + delta);
+        });
+        return b;
+    };
+    auto* pbtSliderRow = new QHBoxLayout;
+    pbtSliderRow->setContentsMargins(0, 0, 0, 0);
+    pbtSliderRow->setSpacing(4);
+    pbtSliderRow->addWidget(makePbtStep("\xe2\x88\x92", -10));
+    pbtSliderRow->addWidget(pbt_, 1);
+    pbtSliderRow->addWidget(makePbtStep("+", +10));
+    pbtCol->addLayout(pbtSliderRow);
     auto* pbtRow = new QHBoxLayout;
     auto* pbtBtn = new QPushButton("PBT 0");
     pbtBtn->setFocusPolicy(Qt::NoFocus);
@@ -349,8 +426,8 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     // --- DSP: NR / NB / auto-notch -------------------------------------------
     // Queryable on v3 despite the docs (undocumented ?R.NR/NB/NA) — synced
     // from the radio at startup.
-    lay->addWidget(groups_[Nr] = makeDspRow("NR", nr_, nrVal_));
-    lay->addWidget(groups_[Nb] = makeDspRow("NB", nb_, nbVal_));
+    lay->addWidget(groups_[Nr] = makeDspRow("NR", nr_, nrVal_, true));
+    lay->addWidget(groups_[Nb] = makeDspRow("NB", nb_, nbVal_, true));
 
     // Hardware noise blanker (undocumented *RMNH, strict on/off).
     auto* hwBox = makeGroup("HARDWARE NB");
@@ -363,7 +440,7 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     lay->addWidget(hwBox);
     groups_[HwNb] = hwBox;
 
-    lay->addWidget(groups_[AutoNotch] = makeDspRow("AUTO NOTCH", an_, anVal_));
+    lay->addWidget(groups_[AutoNotch] = makeDspRow("AUTO NOTCH", an_, anVal_, true));
 
     // Manual notch / SAF: one DSP engine in the radio, two flavors — NOTCH
     // rejects the marked band, SAF (v3) peaks it instead (CW pileup picker).
@@ -446,17 +523,47 @@ void ControlPanel::setWeather(const QString& text, const QString& tip) {
     clockWx_->setVisible(!text.isEmpty() && clockLoc_->isVisible());
 }
 
-QWidget* ControlPanel::makeDspRow(const QString& name, QSlider*& slider, QLabel*& value) {
+QWidget* ControlPanel::makeDspRow(const QString& name, QSlider*& slider, QLabel*& value,
+                                  bool stepButtons) {
     auto* box = makeGroup(name);
     auto* row = new QHBoxLayout(box);
     row->setContentsMargins(0, 4, 0, 0);
+    row->setSpacing(4);
     slider = new QSlider(Qt::Horizontal);
     slider->setRange(0, 9);
+    slider->setSingleStep(1);
+    slider->setPageStep(1);
     slider->setValue(0);
     value = new QLabel("off");
     value->setFixedWidth(26);
     value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    row->addWidget(slider);
+    if (stepButtons) {
+        auto makeStep = [this, slider, name](const char* txt, int delta) {
+            auto* b = new QToolButton;
+            b->setText(QString::fromUtf8(txt));
+            b->setFocusPolicy(Qt::NoFocus);
+            b->setFixedSize(20, 20);
+            b->setAutoRepeat(true);
+            b->setAutoRepeatDelay(350);
+            b->setAutoRepeatInterval(60);
+            b->setToolTip(QString("%1 %2 by 1").arg(delta < 0 ? "Decrease" : "Increase").arg(name));
+            b->setStyleSheet(
+                "QToolButton { background: #1c2430; border: 1px solid #2a3644;"
+                " border-radius: 3px; color: #c8d4e0; font-size: 11px; font-weight: bold;"
+                " padding: 0; }"
+                "QToolButton:hover { border-color: #4a5a6e; }"
+                "QToolButton:pressed { background: #2a3c52; }");
+            connect(b, &QToolButton::clicked, this, [slider, delta] {
+                if (slider->isEnabled()) slider->setValue(slider->value() + delta);
+            });
+            return b;
+        };
+        row->addWidget(makeStep("\xe2\x88\x92", -1));
+        row->addWidget(slider, 1);
+        row->addWidget(makeStep("+", +1));
+    } else {
+        row->addWidget(slider, 1);
+    }
     row->addWidget(value);
     return box;
 }
@@ -625,7 +732,7 @@ void ControlPanel::showAgcHang(double sec) {
 void ControlPanel::showAgcDecay(int rate) {
     {
         QSignalBlocker b(agcDecay_);
-        agcDecay_->setValue(std::clamp(rate, 5, 500));
+        agcDecay_->setValue(std::clamp(rate, 1, 500));
     }
     agcDecayVal_->setText(QString::number(rate));
 }
