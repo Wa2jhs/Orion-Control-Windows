@@ -1,21 +1,16 @@
-# Orion Control for Windows
+# Orion Windows Control (`Wa2jhs` Custom Fork)
 
-*(An independent project, not affiliated with or endorsed by Ten-Tec or SDRplay. Ten-Tec model numbers:
+> **Custom release fork of [`n8mus/Orion-Control-Windows`](https://github.com/n8mus/Orion-Control-Windows) (`v0.2.6-2026.12.16`).**
+> For the ready-to-run build from this fork, go straight to the
+> **[Orion Windows Control Release](https://github.com/Wa2jhs/Orion-Control-Windows/releases/tag/Orion)**
+> (or [Latest Release](https://github.com/Wa2jhs/Orion-Control-Windows/releases/latest)).
+
+*(An independent project, not affiliated with or endorsed by Ten-Tec. Ten-Tec model numbers:
 Orion = 565, Orion II = 566, Omni VII = 588.)*
 
-> **Also for the Orion: [AetherSDR-Orion for Windows](https://github.com/n8mus/AetherSDR-Orion-Windows)**, a separate build with the AetherSDR-style interface. Only one of the two can run at a time, since both want the radio's serial port.
-
-> **This is the standalone Windows edition of Orion Control.** It has its own repository, its
-> own releases and its own version numbers, and it is developed independently
-> of the Linux console. Nothing here tracks or depends on that project.
-
-**A Windows console for the Ten-Tec Orion (565/566) radio with an SDRplay RSP
-panadapter.** You need both: the Orion is the radio, connected by its serial
-CAT port, and the SDRplay RSP (with the free SDRplay API driver) draws the
-live spectrum and waterfall. The full list is under [What you need](#what-you-need).
-
-It gives you full computer control of the Orion on Windows 10/11, a live
-wideband **panadapter/waterfall**, drag-the-filter-edges tuning, a draggable notch, CW decode
+A Flex/SmartSDR-style console for the **Ten-Tec Orion (565/566)** on Windows
+10/11: full computer control, a live wideband **panadapter/waterfall** fed by
+an SDRplay RSP, drag-the-filter-edges tuning, a draggable notch, CW decode
 and a multi-channel **CW skimmer**, DX-cluster/RBN/POTA spots painted on the
 spectrum, whole-band overview landings on the band buttons, an **SWR sweep**
 plotted right on the pan, a **real-VOACAP propagation overlay**, a built-in
@@ -23,31 +18,35 @@ logbook with online log uploads, a contest deck, an RTTY modem, WinKeyer
 keying, rotor control, and `rigctld` emulation so **WSJT-X, fldigi, N1MM and
 GridTracker keep working unchanged**: one serial port, no flrig.
 
-> **Status: ALPHA.** Daily-driven at one station; you are among the first
-> others to run it. Expect rough edges, report everything. The **Ten-Tec
-> Omni VII (588)** is also supported (pick *USS Omni VII* as the radio model
-> in Station setup): on Windows its receive side is verified (frequency, mode,
-> filter and S-meter over serial CAT with RTS/CTS, plus the panadapter); its
-> transmit paths have not been flown on Windows.
+## What's changed in this custom build
+
+Built from upstream `v0.2.6-2026.12.16` with UI and Ten-Tec Orion II usability modifications:
+
+- **Expanded SSB filter presets (2×4 grid):** `1.8K`, `2.4K`, `2.8K`, `3K`, `3.2K`, `3.6K`, `4K`, and `6K` Hz (modes with more than 5 presets wrap neatly into two rows).
+- **Native Orion AF volume (`0–255`) + two-row VFO control strip:** Maps `0–255` 1:1 to Orion II (`*UM`/`*US`) with `−`/`+` 1-step hold-to-repeat buttons outside the slider and a clean two-row layout so controls never overlap in the 300 px sidebar. (Omni VII stays `0–100`.)
+- **Fine `−`/`+` step buttons (hold-to-repeat) across sliders:**
+  - **RF Gain** (`0–100`, ±1)
+  - **PBT** (`−2000..+2000 Hz`, ±10 Hz)
+  - **AGC:** **THR** (`1–150 µV`, ±1), **HNG** (`off`–`10.0 s`, ±1), and **DCY** (`1–500`, ±1; lowered minimum from `5` to `1`)
+  - **DSP:** **NR**, **NB**, and **AUTO NOTCH (ANF)** (`0–9`, ±1)
+  - **TX bar:** **PWR** (±1), **MIC** (±1), **TX BW** (±50 Hz), and **PROC** (±1)
+- **Compact bottom TX bar:** Minimum window layout reduced to `1475×405 px` so all sliders and `+` buttons fit cleanly on `1600×900` secondary monitors.
+- **Larger, wider VFO digits:** When **DISPLAY → Large VFO digits** is enabled, the VFO readout scales to `1.65×` (`272×70 px`) to better fill the 300 px Panel sidebar without increasing box height.
+- **100 kHz startup panadapter zoom:** Opens at `100 kHz` span by default (previously `250 kHz`) with the ZOOM slider synced.
+- **`ACC AUD` digital audio dialog:** Added to the 3rd slot of row 3 in **TOOLS** (3×3 grid) to pick separate **ACC Audio In (RX)** and **ACC Audio Out (TX)** devices, adjust **ACC In Gain (`*TI`, `0–100`)** with `−`/`+` step buttons, refresh devices, and persist settings.
+
+> **Status: ALPHA, Orion-only.** The Omni VII personality exists in the code
+> but is currently untested.
 
 ## Downloads
 
-Two builds are published on the
-[Releases page](https://github.com/n8mus/Orion-Control-Windows/releases):
-the September 2026 build, which stays, and the latest build. **Neither is
-"the default".** Each is listed with the date it was built; pick the one you
-want. A newer build replaces the previous latest one.
+Download the custom Windows build from this fork's
+**[Releases page](https://github.com/Wa2jhs/Orion-Control-Windows/releases/tag/Orion)**
+([Latest Release](https://github.com/Wa2jhs/Orion-Control-Windows/releases/latest)):
 
-| Build | Version | Built | What it is |
+| Release | Tag | Package | Notes |
 |---|---|---|---|
-| **September 2026** | `v0.1.8-alpha` | 2026-09-04 | The first complete Windows console. Smaller, simpler, and the longest-flown build on Windows. |
-| **December 2026 (latest)** | `v0.2.9-2026.12.22` | 2026-12-22 | The Ten-Tec Omni VII over Ethernet (REMOTE mode): TUNE at your TUNE watts, a SPKR button for the radio's speaker or the computer, PTT and MOX, FT8 at the radio or fully remote through a virtual audio cable, voice from the computer mic, and typed CW through the radio's own keyer with Live keys. Closing the program leaves the radio as another program expects. If no radio port or address is set, it says so and opens Station setup. Everything is named Orion Control for Windows: the program is `Orion-Control-Windows.exe` and shows its version in the title bar. Fixes contacts not arriving when sent to HRD Logbook, shows the result of the HRD check on the logbook window, and fixes cut-off VFO digits on PCs without the DejaVu fonts. Everything in the November build, plus: the contest deck now does RTTY (WAE DX RTTY with QTCs, send and receive), mixed-mode contests that follow the rig, a CQ WW zone table and dark contest dialogs, a selectable 24/36/48/64-channel CW skimmer, the Orion sub receiver (MAIN\|SUB controls), a FILTER sidebar with per-mode width presets, the 0-beat tune bar, a weather line in the clock block, and Club Log / online-log sync buttons. |
-
-From `v0.2.0` on, the version number carries the build date
-(`v<version>-<yyyy>.<mm>.<dd>`).
-
-Both builds use the same settings and the same logbook, so you can go back
-and forth between them on one PC.
+| **Orion Windows Control** | [`Orion`](https://github.com/Wa2jhs/Orion-Control-Windows/releases/tag/Orion) | `tentec-console-v0.2.6-2026.12.16-ssb-filters-win64.zip` | Custom `Wa2jhs` build based on upstream `v0.2.6-2026.12.16` with all features above enabled (RADE, WDSP, GPU panadapter, Copy Assist / whisper.cpp, SDRplay RSP v3.15). |
 
 **Windows may warn "Windows protected your PC"** when you first run the
 program, because it is not code-signed. Click **More info**, then **Run
@@ -60,10 +59,10 @@ anyway**.
    installer. It is proprietary, so it is never bundled here; the console
    finds your install by itself. Skip this step and the console runs
    radio-only with a dark panadapter.
-2. Download the `Orion-Control-Windows-...-win64.zip` you want from
-   [Releases](https://github.com/n8mus/Orion-Control-Windows/releases).
+2. Download `tentec-console-v0.2.6-2026.12.16-ssb-filters-win64.zip` from
+   **[Releases](https://github.com/Wa2jhs/Orion-Control-Windows/releases/tag/Orion)**.
 3. Right-click the zip and choose **Extract All**, then run
-   `Orion-Control-Windows.exe` in the extracted folder. Do not run it from inside
+   `tentec-console.exe` in the extracted folder. Do not run it from inside
    the zip: the files beside the exe are needed. If Windows reports a missing
    runtime DLL, run `vc_redist.x64.exe` from the same folder once.
 4. The **Station setup** dialog opens on first run. Settings live per-user
@@ -79,7 +78,7 @@ anyway**.
   the Orion's spare RX antenna jack or an antenna tap. **The SDR feed MUST
   be TX-protected.** If your tap does not isolate the SDR when you transmit,
   100 W will destroy it. Know your isolation before you key up.
-- A monitor **at least 1920 px wide**.
+- A monitor **at least 1600 px wide** (minimum layout width is `1475 px`; `1920×1080` recommended).
 - Optional, each unlocking a feature: **WinKeyer USB** (CW keying, memories,
   type-ahead), a **USB audio codec / SignaLink** carrying the radio's RX
   audio (CW decode through the radio's own filters, RTTY, the voice keyer,
@@ -162,7 +161,7 @@ SDR, or both were connected. Screenshots welcome.
 
 - **US band plan** assumptions (60 m channels, CW skimmer windows,
   band-plan shading).
-- Omni VII: receive verified on Windows (serial CAT 57600 8N1 with RTS/CTS); transmit, voice keyer and RTTY not yet flown. Ethernet (REMOTE mode) untested on Windows.
+- Orion-only until the Omni VII path is tested again.
 - One console instance at a time (exclusive serial port, single-tuner SDR).
 - The Linux build's cqrlog and Not1MM links don't apply on Windows; HRD
   Logbook takes cqrlog's place (above).
@@ -173,7 +172,11 @@ SDR, or both were connected. Screenshots welcome.
   contest deck work. Holding **Right Ctrl** to talk does not work on Windows
   yet.
 
-## License
+## License & Attribution
+
+This fork is based on upstream
+[`n8mus/Orion-Control-Windows`](https://github.com/n8mus/Orion-Control-Windows)
+(`v0.2.6-2026.12.16`).
 
 **GPL-3.0** for the combined work: the CW decode engine is a port of
 fldigi's (© W1HKJ & contributors, GPL-3), which lifts the rest of this
