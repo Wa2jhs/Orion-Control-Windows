@@ -109,7 +109,8 @@ VfoBlock::VfoBlock(FrequencyDisplay* disp, int vfo, QWidget* parent)
 
 void VfoBlock::addRowButton(QToolButton* b) {
     b->setParent(parent_);
-    row_->addWidget(b);
+    // Keep the trailing stretch on the right so CTUN/VIEW sit directly beside LOCK.
+    row_->insertWidget(row_->count() - 1, b);
 }
 
 } // namespace ttc
