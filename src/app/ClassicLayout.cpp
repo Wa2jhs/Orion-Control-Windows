@@ -49,9 +49,9 @@ ClassicLayout::ClassicLayout(QWidget* window) : QObject(window), window_(window)
     // Column plan: 0 smeter/stretch | 1 colA | 2 gap | 3 routing | 4 gap
     //              | 5 colB + zoom | 6 stretch
     // The menu corner that used to sit right of VFO B lives in the sidebar
-    // now; the cluster packs together and the spare width splits evenly
-    // left of the meter and right of VFO B (the old rule centring the
-    // routing over the pan kept 280 px empty on the right for it).
+    // now; the clock sits right of VFO B in column 6 (opposite the S-meter
+    // on VFO A's left). Spare width splits evenly left of the meter and
+    // right of the clock.
     topGrid_ = new QGridLayout(topStrip_);
     topGrid_->setContentsMargins(10, 4, 10, 4);
     topGrid_->setHorizontalSpacing(0);
@@ -73,8 +73,7 @@ ClassicLayout::ClassicLayout(QWidget* window) : QObject(window), window_(window)
 
 void ClassicLayout::placeMeter(QWidget* meter) {
     // Column 0, spanning both decks: just the meter, pushed right so it sits
-    // beside VFO A. (The clock moved to the bottom of the radio panel — its
-    // fixed width was pushing the window past narrow screens.)
+    // beside VFO A. (The clock sits opposite it in column 6, beside VFO B.)
     auto* col0 = new QHBoxLayout;
     col0->setContentsMargins(0, 0, 0, 0);
     col0->addStretch(1);
@@ -147,18 +146,19 @@ void ClassicLayout::placeMain(QWidget* pan, QWidget* txBar, QWidget* controls) {
     for (const PendingBox& b : sideBoxes_)
         if (!b.tail) side_->addBox(b.id, b.title, b.toggle, b.w);
     // The receive controls as boxes: BAND, MODE, then the rest (AGC down to
-    // the manual notch) as RECEIVE; the clock pinned under the column.
+    // the manual notch) as RECEIVE; the clock sits right of VFO B in the
+    // top strip (column 6, opposite the S-meter).
     if (auto* cp = qobject_cast<ControlPanel*>(controls)) {
         side_->addBox("band", "BAND", "BAND", liftGroup(cp, ControlPanel::Band));
         side_->addBox("mode", "MODE", "MODE", liftGroup(cp, ControlPanel::ModeGroup));
         QWidget* clock = cp->clockWidget();
         if (auto* l = qobject_cast<QBoxLayout*>(cp->layout())) l->removeWidget(clock);
-        auto* foot = new QWidget;
-        foot->setStyleSheet("QWidget { background: #0c1016; }");
-        auto* fl = new QVBoxLayout(foot);
-        fl->setContentsMargins(0, 4, 0, 6);
-        fl->addWidget(clock);
-        side_->setFooter(foot);
+        auto* col6 = new QHBoxLayout;
+        col6->setContentsMargins(0, 0, 0, 0);
+        col6->addSpacing(14);
+        col6->addWidget(clock, 0, Qt::AlignVCenter);
+        col6->addStretch(1);
+        topGrid_->addLayout(col6, 0, 6, 2, 1);
     }
     // ControlPanel is a fixed 200 px on its own; in the column it takes the
     // column's width.
