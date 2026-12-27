@@ -33,6 +33,7 @@ Built from upstream `v0.2.6-2026.12.16` with UI and Ten-Tec Orion II usability m
 - **Compact bottom TX bar:** Minimum window layout reduced to `1475×405 px` so all sliders and `+` buttons fit cleanly on `1600×900` secondary monitors.
 - **Larger, wider VFO digits:** When **DISPLAY → Large VFO digits** is enabled, the VFO readout scales to `1.65×` (`272×70 px`) to better fill the 300 px Panel sidebar without increasing box height.
 - **100 kHz startup panadapter zoom:** Opens at `100 kHz` span by default (previously `250 kHz`) with the ZOOM slider synced.
+- **Clock beside VFO B (Original / Classic layout):** Moves the UTC/local/weather clock out of the bottom of the right sidebar into the open space right beside **VFO B** (opposite the S-meter), while keeping **DISPLAY → Clock** working.
 - **`ACC AUD` digital audio dialog:** Added to the 3rd slot of row 3 in **TOOLS** (3×3 grid) to pick separate **ACC Audio In (RX)** and **ACC Audio Out (TX)** devices, adjust **ACC In Gain (`*TI`, `0–100`)** with `−`/`+` step buttons, refresh devices, and persist settings.
 
 > **Status: ALPHA, Orion-only.** The Omni VII personality exists in the code
