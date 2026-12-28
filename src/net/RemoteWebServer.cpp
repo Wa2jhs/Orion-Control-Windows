@@ -131,31 +131,34 @@ void RemoteWebServer::onReadyRead() {
         return;
     }
 
-    const int headEnd = buf.indexOf("\r\n\r\n");
-    if (headEnd < 0) {
-        if (buf.size() > kMaxHeadBytes)
-            sendJson(sock, 400, {{"ok", false}, {"error", "Header too large"}});
-        return;
-    }
-
-    const QByteArray head = buf.left(headEnd);
-    const int bodyStart = headEnd + 4;
-    int contentLen = 0;
-    const QList<QByteArray> lines = head.split('\n');
-    for (int i = 1; i < lines.size(); ++i) {
-        const QByteArray line = lines[i].trimmed();
-        const int col = line.indexOf(':');
-        if (col > 0 && line.left(col).trimmed().toLower() == "content-length") {
-            contentLen = std::clamp(line.mid(col + 1).trimmed().toInt(), 0, kMaxBodyBytes);
-            break;
+    // Loop to handle HTTP/1.1 keep-alive (multiple sequential requests per socket).
+    while (sock && buffers_.contains(sock)) {
+        const int headEnd = buf.indexOf("\r\n\r\n");
+        if (headEnd < 0) {
+            if (buf.size() > kMaxHeadBytes)
+                sendJson(sock, 400, {{"ok", false}, {"error", "Header too large"}});
+            return;
         }
+
+        const QByteArray head = buf.left(headEnd);
+        const int bodyStart = headEnd + 4;
+        int contentLen = 0;
+        const QList<QByteArray> lines = head.split('\n');
+        for (int i = 1; i < lines.size(); ++i) {
+            const QByteArray line = lines[i].trimmed();
+            const int col = line.indexOf(':');
+            if (col > 0 && line.left(col).trimmed().toLower() == "content-length") {
+                contentLen = std::clamp(line.mid(col + 1).trimmed().toInt(), 0, kMaxBodyBytes);
+                break;
+            }
+        }
+
+        if (buf.size() - bodyStart < contentLen) return; // wait for full body
+        const QByteArray body = buf.mid(bodyStart, contentLen);
+        buf.remove(0, bodyStart + contentLen);
+
+        handleHttpRequest(sock, head, body);
     }
-
-    if (buf.size() - bodyStart < contentLen) return; // wait for full body
-    const QByteArray body = buf.mid(bodyStart, contentLen);
-    buf.remove(0, bodyStart + contentLen);
-
-    handleHttpRequest(sock, head, body);
 }
 
 bool RemoteWebServer::checkPin(const QByteArray& headPin, const QString& queryPin) const {
@@ -270,10 +273,11 @@ void RemoteWebServer::sendResponse(QTcpSocket* sock, int code, const QByteArray&
     resp += "Access-Control-Allow-Origin: *\r\n";
     resp += "Access-Control-Allow-Headers: Content-Type, X-Pin\r\n";
     resp += "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n";
-    resp += "Connection: close\r\n\r\n";
+    resp += "Connection: keep-alive\r\n";
+    resp += "Keep-Alive: timeout=30, max=1000\r\n\r\n";
     resp += body;
     sock->write(resp);
-    sock->disconnectFromHost();
+    sock->flush();
 }
 
 void RemoteWebServer::sendJson(QTcpSocket* sock, int code, const QJsonObject& obj) {

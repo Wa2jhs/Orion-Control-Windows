@@ -439,9 +439,15 @@ R"html(<script>
 
   async function api(path, opts={}){
     const headers = Object.assign({'X-Pin': pin}, opts.headers||{});
-    const r = await fetch(path, Object.assign({}, opts, {headers}));
-    if (r.status === 401){ showPinModal('Incorrect PIN — try again.'); throw new Error('401'); }
-    return r.json();
+    const ctrl = new AbortController();
+    const tmo = setTimeout(() => ctrl.abort(), 2500);
+    try {
+      const r = await fetch(path, Object.assign({}, opts, {headers, signal: ctrl.signal, cache: 'no-store'}));
+      if (r.status === 401){ showPinModal('Incorrect PIN — try again.'); throw new Error('401'); }
+      return await r.json();
+    } finally {
+      clearTimeout(tmo);
+    }
   }
   async function sendCmd(body){
     try{
@@ -518,12 +524,26 @@ R"html(<script>
     mb.textContent = s.tx ? 'MOX / PTT (ON — TAP TO UNKEY)' : 'MOX / PTT (OFF)';
   }
 
+  let pollBusy = false, pollFail = 0;
+  function scheduleNextPoll(ms){
+    clearTimeout(pollTimer);
+    if (document.hidden) return;
+    pollTimer = setTimeout(poll, ms);
+  }
   async function poll(){
+    if (pollBusy || document.hidden) return;
+    pollBusy = true;
     try{
       const j = await api('/api/state');
-      if (j && j.ok) render(j);
+      if (j && j.ok) { pollFail = 0; render(j); }
     }catch(e){
-      if (e.message !== '401') $('dot').className = 'dot warn';
+      if (e.message !== '401') {
+        pollFail = Math.min(pollFail + 1, 5);
+        $('dot').className = 'dot warn';
+      }
+    } finally {
+      pollBusy = false;
+      scheduleNextPoll(pollFail > 0 ? Math.min(3000, 600 * pollFail) : 600);
     }
   }
 
@@ -843,8 +863,25 @@ R"html(  function downsampleToI16(f32, srcRate, dstRate){
     }
   };
 
+  // Handle iPhone sleep/wake cleanly: pause polling when hidden, resume & heal on return.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden){
+      clearTimeout(pollTimer);
+    } else {
+      pollFail = 0;
+      poll();
+      if (audCtx && audCtx.state !== 'running') audCtx.resume().catch(()=>{});
+      if (rxOn && (!audWs || audWs.readyState !== 1)){
+        connectAudioWs().then(ws => {
+          rxNextTime = audCtx ? audCtx.currentTime + 0.09 : 0;
+          ws.send(JSON.stringify({rx:true}));
+          setAudStatus('Reconnected', 'var(--green)');
+        }).catch(()=>{});
+      }
+    }
+  });
+
   poll();
-  pollTimer = setInterval(poll, 450);
 })();
 </script>
 </body>
