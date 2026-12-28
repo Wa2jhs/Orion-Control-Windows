@@ -686,8 +686,8 @@ R"html(  // ---- Live bidirectional WebSocket audio (16 kHz Int16 LE mono) ----
     $('btnTxAud').classList.toggle('on', txOn);
     $('btnTxAud').textContent = txOn ? '🎙 TX LIVE (STOP)' : '🎙 TX MIC / PTT';
   }
-  function ensureAudCtx(){
-    setAudioSession(txOn ? 'play-and-record' : 'playback');
+  function ensureAudCtx(forMic=false){
+    setAudioSession((forMic || txOn) ? 'play-and-record' : 'playback');
     if (!audCtx){
       const AC = window.AudioContext || window.webkitAudioContext;
       audCtx = new AC();
@@ -867,12 +867,19 @@ R"html(  function downsampleToI16(f32, srcRate, dstRate){
       return;
     }
     setAudioSession('play-and-record');
-    ensureAudCtx();
+    ensureAudCtx(true);
     try {
       setAudStatus('Opening mic…', 'var(--amber)');
-      micStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-      });
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+      } catch(e1){
+        if (e1 && e1.name === 'OverconstrainedError')
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        else
+          throw e1;
+      }
       const ws = await connectAudioWs();
       txOn = true;
       ws.send(JSON.stringify({tx:true}));
@@ -889,7 +896,8 @@ R"html(  function downsampleToI16(f32, srcRate, dstRate){
       setAudStatus('TX live (RX muted)', '#ff7b7b');
     } catch(e){
       stopTxMic(false);
-      setAudStatus('Mic denied or error', '#ff7b7b');
+      const detail = (e && (e.name || e.message)) ? `${e.name || 'Err'}: ${e.message || ''}` : 'Mic error';
+      setAudStatus(detail.slice(0, 42), '#ff7b7b');
     }
   };
 
