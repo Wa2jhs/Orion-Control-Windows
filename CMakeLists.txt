@@ -155,6 +155,9 @@ add_executable(tentec-console
   src/radio/RipAudio.cpp        src/radio/RipAudio.h
   src/radio/TripAudio.cpp       src/radio/TripAudio.h
   src/net/RigctldServer.cpp     src/net/RigctldServer.h
+  src/net/RemoteWebServer.cpp   src/net/RemoteWebServer.h
+  src/net/RemoteAudioServer.cpp src/net/RemoteAudioServer.h
+  src/net/RemoteWebPage.h
   src/net/SpotClient.cpp        src/net/SpotClient.h
   src/net/PotaClient.cpp        src/net/PotaClient.h
   src/net/FreeDvReporter.cpp    src/net/FreeDvReporter.h
@@ -207,8 +210,6 @@ add_executable(tentec-console
   src/cw/WinKeyer.cpp           src/cw/WinKeyer.h
                                 src/cw/CwKeyer.h
   src/cw/OrionKeyer.cpp         src/cw/OrionKeyer.h
-  src/cw/OmniKeyer.cpp          src/cw/OmniKeyer.h
-  src/cw/CwSidetone.cpp         src/cw/CwSidetone.h
   src/cw/CwWindow.cpp           src/cw/CwWindow.h
   src/cw/CwDeck.cpp             src/cw/CwDeck.h
   src/cw/CwMacros.cpp           src/cw/CwMacros.h
@@ -359,9 +360,6 @@ if(WIN32)
   # Linux desktop-icon launch. Explicit redirects (selftest harness) still
   # capture stderr; only the auto-console goes away.
   set_target_properties(tentec-console PROPERTIES WIN32_EXECUTABLE ON)
-  # The Windows program is named for the product. Settings and the logbook
-  # still live under "tentec-console" (QApplication name), so both stay shared.
-  set_target_properties(tentec-console PROPERTIES OUTPUT_NAME "Orion-Control-Windows")
   # Explorer/taskbar icon, embedded the Windows way (the in-window icon
   # still comes from resources.qrc via setWindowIcon).
   enable_language(RC)
@@ -533,7 +531,7 @@ add_executable(contestuitest EXCLUDE_FROM_ALL
   src/cw/CwMacros.cpp src/log/QsoContext.h
   src/net/RotorLink.cpp src/net/RotorClient.cpp src/net/RotorServer.cpp
   src/radio/DcuRotor.cpp src/radio/SerialPort.cpp
-  src/cw/CwWindow.cpp src/cw/WinKeyer.cpp src/cw/OrionKeyer.cpp src/cw/OmniKeyer.cpp src/cw/CwSidetone.cpp
+  src/cw/CwWindow.cpp src/cw/WinKeyer.cpp src/cw/OrionKeyer.cpp
   src/cw/CwKeyer.h
   src/util/CtyLookup.cpp src/util/LogbookIndex.cpp
   src/log/LogDb.cpp src/log/Adif.cpp src/log/QrzLookup.cpp
@@ -608,8 +606,6 @@ target_link_libraries(skimreplay PRIVATE Qt6::Core Qt6::Gui)
 add_executable(keyertest EXCLUDE_FROM_ALL
   tests/keyertest.cpp
   src/cw/OrionKeyer.cpp src/cw/OrionKeyer.h
-  src/cw/OmniKeyer.cpp src/cw/OmniKeyer.h
-  src/cw/CwSidetone.cpp src/cw/CwSidetone.h
   src/cw/CwKeyer.h                     # Q_OBJECT, no .cpp -> list for moc
   src/radio/RadioController.h)
 target_include_directories(keyertest PRIVATE src)
