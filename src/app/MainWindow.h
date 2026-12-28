@@ -27,6 +27,8 @@ class QVBoxLayout;
 #include "radio/TenTecOrion.h"
 #include "radio/LpMeter.h"
 #include "net/RigctldServer.h"
+#include "net/RemoteWebServer.h"
+#include "net/RemoteAudioServer.h"
 #include "net/SpotClient.h"
 #include "log/Not1mmLog.h"
 #include "log/StationLog.h"
@@ -251,6 +253,10 @@ private:
     QVector<PanadapterWidget::SwrRun> allSwrRuns() const;  // flattened for the history dialog
     void setDigitalMode(bool on);      // line-in for digital vs mic for voice
     void setupAccAudioUi();            // ACC AUD button in TOOLS (digital in/out)
+    void setupRemoteUi(QMenu* sdrMenu); // SDR ▾ → iPhone Remote…
+    void showRemoteDialog();
+    QJsonObject remoteStateJson() const;
+    QJsonObject handleRemoteCmd(const QJsonObject& cmd);
     void refreshRadioAudioDevices();   // resolve radioSource_ / radioSink_ from QSettings
     void showAccAudioDialog();         // ACC audio in/out + *TI level picker
     // WSJT-X (FT8 button, MainWindowTools.cpp): launch/raise/close WSJT-X +
@@ -302,6 +308,12 @@ private:
     void scheduleIqRecordingDialog();  // arm/cancel a timed IQ recording
     RadioController* radio_;                  // owned (QObject child); see makeRadio
     RigctldServer    rigctld_;
+    RemoteWebServer  remoteWeb_;
+    RemoteAudioServer remoteAudio_;
+    bool             remoteAutoDig_ = true;
+    bool             preRemoteDigital_ = false;
+    bool             remoteKeyedTx_ = false;
+    double           remoteFwdWatts_ = 0.0, remoteRefWatts_ = 0.0, remoteSwr_ = 1.0;
     SpotClient       spotClient_;                  // DX-cluster telnet feed
     QAction*         spotSrcAct_ = nullptr;        // SPOT menu "source:" line
     QAction*         spotsOnAct_ = nullptr;        // SPOT menu "Show spots"

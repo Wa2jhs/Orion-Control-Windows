@@ -11,6 +11,12 @@
 #include <QComboBox>
 #include <QKeyEvent>
 #include <QCheckBox>
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QJsonObject>
+#include <QRandomGenerator>
+#include <QSpinBox>
+#include <cmath>
 #include "cw/AudioCwSource.h"
 #include "app/MainWindowInternal.h"
 #include "app/Bands.h"
@@ -1444,6 +1450,12 @@ void MainWindow::showAccAudioDialog() {
         st.setValue("audio/accOutput", outCombo->currentText().trimmed());
         st.setValue("audio/accInputLevel", lvlSl->value());
         refreshRadioAudioDevices();
+        {
+            const QString rRx = st.value("remote/rxAudio").toString().trimmed();
+            const QString rTx = st.value("remote/txAudio").toString().trimmed();
+            remoteAudio_.setDevices(rRx.isEmpty() ? radioSource_ : rRx,
+                                    rTx.isEmpty() ? radioSink_   : rTx);
+        }
         if (digital_) {
             radio_->setAuxInputGain(accInputLevel_);
         }
@@ -3261,6 +3273,413 @@ void MainWindow::onWsjtxState(bool alive, bool transmitting) {
         if (digital_ && !winlinkActive_) setDigitalMode(false);
         statusBar()->showMessage("WSJT-X closed — DIG off", 6000);
     }
+}
+
+namespace {
+QString remoteModeName(Mode m) {
+    switch (m) {
+        case Mode::USB: return "USB";
+        case Mode::LSB: return "LSB";
+        case Mode::CWU: return "CWU";
+        case Mode::CWL: return "CWL";
+        case Mode::AM:  return "AM";
+        case Mode::FM:  return "FM";
+    }
+    return "USB";
+}
+
+bool parseRemoteMode(const QString& s, Mode& out) {
+    const QString u = s.trimmed().toUpper();
+    if (u == "USB") { out = Mode::USB; return true; }
+    if (u == "LSB") { out = Mode::LSB; return true; }
+    if (u == "CWU" || u == "CW") { out = Mode::CWU; return true; }
+    if (u == "CWL" || u == "CWR") { out = Mode::CWL; return true; }
+    if (u == "AM")  { out = Mode::AM;  return true; }
+    if (u == "FM")  { out = Mode::FM;  return true; }
+    return false;
+}
+
+QString fmtSMeterLabel(double dbS9) {
+    if (!std::isfinite(dbS9)) return "--";
+    if (dbS9 >= 0.0) return QString("S9+%1").arg(qRound(dbS9));
+    const int s = std::clamp(qRound(9.0 + dbS9 / 6.0), 0, 9);
+    return QString("S%1").arg(s);
+}
+} // namespace
+
+void MainWindow::setupRemoteUi(QMenu* sdrMenu) {
+    if (!sdrMenu) return;
+    QAction* act = sdrMenu->addAction("iPhone Remote…");
+    act->setToolTip("Configure the built-in iPhone remote web app (Wi-Fi / Tailscale)");
+    connect(act, &QAction::triggered, this, [this] { showRemoteDialog(); });
+}
+
+void MainWindow::showRemoteDialog() {
+    QSettings st;
+    QDialog dlg(this);
+    dlg.setWindowTitle("iPhone Remote Control");
+    dlg.setMinimumWidth(460);
+    dlg.setStyleSheet(
+        "QDialog { background: #10161e; color: #dbe5f0; }"
+        "QLabel { color: #c8d4e0; }"
+        "QLineEdit, QSpinBox { background: #18212c; color: #e8f0f8;"
+        " border: 1px solid #314154; border-radius: 4px; padding: 5px; }"
+        "QCheckBox { color: #dbe5f0; }"
+        "QPushButton { background: #1c2430; color: #dbe5f0; border: 1px solid #314154;"
+        " border-radius: 4px; padding: 6px 12px; font-weight: bold; }"
+        "QPushButton:hover { border-color: #6aa5d8; }");
+
+    auto* root = new QVBoxLayout(&dlg);
+    root->setSpacing(10);
+
+    auto* enableCb = new QCheckBox("Enable built-in iPhone remote web server", &dlg);
+    enableCb->setChecked(st.value("remote/enabled", true).toBool());
+    root->addWidget(enableCb);
+
+    auto* form = new QFormLayout;
+    form->setSpacing(8);
+    auto* portSpin = new QSpinBox(&dlg);
+    portSpin->setRange(1024, 65534);
+    portSpin->setValue(st.value("remote/port", 8080).toInt());
+    form->addRow("HTTP Port (Audio = +1):", portSpin);
+
+    auto* pinRow = new QHBoxLayout;
+    auto* pinEdit = new QLineEdit(st.value("remote/pin", remoteWeb_.pin()).toString(), &dlg);
+    pinEdit->setMaxLength(12);
+    auto* randBtn = new QPushButton("New PIN", &dlg);
+    pinRow->addWidget(pinEdit, 1);
+    pinRow->addWidget(randBtn);
+    form->addRow("Access PIN:", pinRow);
+
+    auto* rxAudioCombo = new QComboBox(&dlg);
+    rxAudioCombo->setEditable(true);
+    auto* txAudioCombo = new QComboBox(&dlg);
+    txAudioCombo->setEditable(true);
+    rxAudioCombo->addItem(QString());
+    txAudioCombo->addItem(QString());
+#ifdef HAVE_QTMULTIMEDIA
+    for (const QString& d : AudioCapture::inputDescriptions()) rxAudioCombo->addItem(d);
+    for (const QString& d : AudioPlayback::outputDescriptions()) txAudioCombo->addItem(d);
+#endif
+    rxAudioCombo->setCurrentText(st.value("remote/rxAudio").toString());
+    txAudioCombo->setCurrentText(st.value("remote/txAudio").toString());
+    rxAudioCombo->lineEdit()->setPlaceholderText(
+        radioSource_.isEmpty() ? "(System default input)" : QString("(ACC default: %1)").arg(radioSource_));
+    txAudioCombo->lineEdit()->setPlaceholderText(
+        radioSink_.isEmpty() ? "(System default output)" : QString("(ACC default: %1)").arg(radioSink_));
+    form->addRow("RX Audio In (→ Phone):", rxAudioCombo);
+    form->addRow("TX Audio Out (← Phone):", txAudioCombo);
+    root->addLayout(form);
+
+    auto* autoDigCb = new QCheckBox("Switch Orion to ACC Line-In (DIG) during remote TX audio", &dlg);
+    autoDigCb->setChecked(st.value("remote/autoDig", true).toBool());
+    root->addWidget(autoDigCb);
+
+    auto* urlLabel = new QLabel(&dlg);
+    urlLabel->setWordWrap(true);
+    urlLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    urlLabel->setStyleSheet("background: #0c1016; border: 1px solid #2a3644;"
+                            " border-radius: 6px; padding: 8px; color: #ffd23c;"
+                            " font-family: Consolas, monospace; font-size: 12px;");
+    root->addWidget(new QLabel("Open on your iPhone (Safari → Share → Add to Home Screen):", &dlg));
+    root->addWidget(urlLabel);
+
+    auto* statusLbl = new QLabel(&dlg);
+    statusLbl->setWordWrap(true);
+    statusLbl->setStyleSheet("color: #8fa3b8; font-size: 11px;");
+    root->addWidget(statusLbl);
+
+    auto* noteLbl = new QLabel(
+        "• Home Wi-Fi: RX audio works immediately over http:// (allow Windows Firewall if prompted).\n"
+        "• iPhone TX Mic requires HTTPS — with free Tailscale installed, run once in PowerShell:\n"
+        "    tailscale serve --bg --https=8443 http://127.0.0.1:8080\n"
+        "    tailscale serve --bg --https=8443 --set-path /audio http://127.0.0.1:8081\n"
+        "  then open https://<your-pc>.ts.net:8443/?pin=<PIN> on your iPhone.", &dlg);
+    noteLbl->setWordWrap(true);
+    noteLbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    noteLbl->setStyleSheet("color: #8fa3b8; font-size: 11px;");
+    root->addWidget(noteLbl);
+
+    auto refreshPreview = [&] {
+        const quint16 p = static_cast<quint16>(portSpin->value());
+        const QString pin = pinEdit->text().trimmed();
+        const QStringList urls = RemoteWebServer::localUrls(p, pin);
+        urlLabel->setText(urls.join("\n"));
+        if (remoteWeb_.isRunning()) {
+            const QString seen = remoteWeb_.lastClientSeen().isValid()
+                ? QString("last phone seen %1 (%2)").arg(remoteWeb_.lastClientSeen().toString("HH:mm:ss"), remoteWeb_.lastClientIp())
+                : QString("waiting for iPhone connection");
+            const QString aud = remoteAudio_.isRunning()
+                ? QString(" | Audio :%1 (RX %2, TX %3)")
+                      .arg(remoteAudio_.port())
+                      .arg(remoteAudio_.rxClientCount())
+                      .arg(remoteAudio_.txActive() ? "ON" : "idle")
+                : QString(" | Audio STOPPED");
+            statusLbl->setText(QString("Status: RUNNING on :%1 — %2%3").arg(remoteWeb_.port()).arg(seen, aud));
+        } else if (!remoteWeb_.lastError().isEmpty()) {
+            statusLbl->setText(QString("Status: STOPPED (%1)").arg(remoteWeb_.lastError()));
+        } else {
+            statusLbl->setText("Status: STOPPED");
+        }
+    };
+    refreshPreview();
+
+    QObject::connect(randBtn, &QPushButton::clicked, &dlg, [&] {
+        pinEdit->setText(QString::number(QRandomGenerator::global()->bounded(1000, 10000)));
+        refreshPreview();
+    });
+    QObject::connect(portSpin, qOverload<int>(&QSpinBox::valueChanged), &dlg, [&](int) { refreshPreview(); });
+    QObject::connect(pinEdit, &QLineEdit::textChanged, &dlg, [&](const QString&) { refreshPreview(); });
+
+    auto* btns = new QHBoxLayout;
+    auto* copyBtn = new QPushButton("Copy URL", &dlg);
+    auto* saveBtn = new QPushButton("Save & Apply", &dlg);
+    saveBtn->setDefault(true);
+    auto* closeBtn = new QPushButton("Close", &dlg);
+    btns->addWidget(copyBtn);
+    btns->addStretch(1);
+    btns->addWidget(saveBtn);
+    btns->addWidget(closeBtn);
+    root->addLayout(btns);
+
+    QObject::connect(copyBtn, &QPushButton::clicked, &dlg, [&] {
+        const QStringList urls = RemoteWebServer::localUrls(static_cast<quint16>(portSpin->value()),
+                                                            pinEdit->text().trimmed());
+        if (!urls.isEmpty() && QGuiApplication::clipboard())
+            QGuiApplication::clipboard()->setText(urls.first());
+        statusLbl->setText("Copied URL to clipboard!");
+    });
+    QObject::connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(saveBtn, &QPushButton::clicked, &dlg, [&] {
+        const bool on = enableCb->isChecked();
+        const quint16 p = static_cast<quint16>(portSpin->value());
+        const QString pin = pinEdit->text().trimmed();
+        const QString rxSel = rxAudioCombo->currentText().trimmed();
+        const QString txSel = txAudioCombo->currentText().trimmed();
+        remoteAutoDig_ = autoDigCb->isChecked();
+        QSettings s;
+        s.setValue("remote/enabled", on);
+        s.setValue("remote/port", int(p));
+        s.setValue("remote/pin", pin);
+        s.setValue("remote/rxAudio", rxSel);
+        s.setValue("remote/txAudio", txSel);
+        s.setValue("remote/autoDig", remoteAutoDig_);
+        remoteAudio_.setDevices(rxSel.isEmpty() ? radioSource_ : rxSel,
+                                txSel.isEmpty() ? radioSink_   : txSel);
+        if (on) {
+            const bool webOk = remoteWeb_.start(p, pin);
+            const bool audOk = remoteAudio_.start(static_cast<quint16>(p + 1), pin);
+            if (webOk && audOk) {
+                statusBar()->showMessage(QString("iPhone Remote listening on :%1 (audio :%2)").arg(p).arg(p + 1), 5000);
+            } else {
+                statusBar()->showMessage(QString("iPhone Remote error: %1 %2")
+                                             .arg(webOk ? QString() : remoteWeb_.lastError(),
+                                                  audOk ? QString() : remoteAudio_.lastError()), 7000);
+            }
+        } else {
+            remoteWeb_.stop();
+            remoteAudio_.stop();
+            statusBar()->showMessage("iPhone Remote stopped", 4000);
+        }
+        refreshPreview();
+        dlg.accept();
+    });
+
+    dlg.exec();
+}
+
+QJsonObject MainWindow::remoteStateJson() const {
+    const int ba = bandIndexOf(centerHz_);
+    const bool tx = radioTx_ || (txBar_ && txBar_->moxActive());
+    const RxCtl& c = rxCtl_[0];
+    QJsonObject o;
+    o["connected"]   = radio_ && radio_->connected();
+    o["audioPort"]   = static_cast<int>(remoteAudio_.port());
+    o["tx"]          = tx;
+    o["freqA"]       = static_cast<double>(centerHz_);
+    o["freqB"]       = static_cast<double>(vfoBHz_);
+    o["bandA"]       = ba >= 0 ? QString::fromLatin1(kBands[ba].label) : QString();
+    o["mode"]        = remoteModeName(rigMode_);
+    o["bw"]          = rigBwHz_;
+    o["pbt"]         = rigPbtHz_;
+    o["smeterDb"]    = std::isfinite(lastRadioDbS9_) ? QJsonValue(lastRadioDbS9_) : QJsonValue(QJsonValue::Null);
+    o["smeterLabel"] = fmtSMeterLabel(lastRadioDbS9_);
+    o["fwdWatts"]    = remoteFwdWatts_;
+    o["refWatts"]    = remoteRefWatts_;
+    o["swr"]         = remoteSwr_;
+    o["afVol"]       = vol_[0];
+    o["afVolMax"]    = radio_ ? radio_->caps().afVolumeMax : 255;
+    o["muteA"]       = muted_[0];
+    o["lockA"]       = vfoLockA_;
+    o["rfGain"]      = c.gain >= 0 ? c.gain : 100;
+    o["atten"]       = c.atten >= 0 ? c.atten : 0;
+    o["preamp"]      = c.pre > 0;
+    o["agc"]         = c.agc ? QString(QChar(c.agc)) : QString("M");
+    o["agcThr"]      = c.thr;
+    o["agcHang"]     = c.hang;
+    o["agcDecay"]    = c.decay;
+    o["nr"]          = c.nr;
+    o["nb"]          = c.nb;
+    o["anf"]         = c.an;
+    o["txPower"]     = lastTxPwr_;
+    o["micGain"]     = micNow_;
+    o["txFilter"]    = txBwHz_;
+    o["speechProc"]  = lastSpeechProc_;
+    o["tuner"]       = tunerOn_;
+    return o;
+}
+
+QJsonObject MainWindow::handleRemoteCmd(const QJsonObject& c) {
+    const QString cmd = c.value("cmd").toString();
+    if (!radio_) return {{"ok", false}, {"error", "No radio"}};
+
+    if (cmd == "freqA") {
+        if (vfoLockA_) return {{"ok", false}, {"error", "VFO A is locked"}};
+        const uint64_t hz = static_cast<uint64_t>(std::llround(c.value("hz").toDouble()));
+        if (hz < 100000 || hz > 60000000) return {{"ok", false}, {"error", "Out of range"}};
+        tuneAbsolute(hz);
+    } else if (cmd == "stepA") {
+        if (vfoLockA_) return {{"ok", false}, {"error", "VFO A is locked"}};
+        const qint64 d = static_cast<qint64>(std::llround(c.value("delta").toDouble()));
+        const qint64 next = std::clamp<qint64>(static_cast<qint64>(centerHz_) + d, 100000, 60000000);
+        tuneAbsolute(static_cast<uint64_t>(next));
+    } else if (cmd == "swap") {
+        if (routing_) emit routing_->swapABRequested();
+    } else if (cmd == "band") {
+        const QString lbl = c.value("band").toString();
+        for (int i = 0; i < kBandCount; ++i) {
+            if (lbl == QLatin1String(kBands[i].label)) {
+                if (panel_) emit panel_->bandSelected(i);
+                break;
+            }
+        }
+    } else if (cmd == "mode") {
+        Mode m;
+        if (!parseRemoteMode(c.value("mode").toString(), m))
+            return {{"ok", false}, {"error", "Unknown mode"}};
+        applyMode(m);
+        if (panel_) panel_->showMode(m);
+    } else if (cmd == "bw") {
+        const int hz = std::clamp(c.value("hz").toInt(),
+                                  radio_->caps().bandwidthMinHz,
+                                  radio_->caps().bandwidthMaxHz);
+        rigBwHz_ = hz;
+        radio_->setBandwidthHz(Rx::Main, hz);
+        if (filterBox_) filterBox_->showState(rigMode_, hz, false);
+    } else if (cmd == "pbt") {
+        const int v = std::clamp(c.value("value").toInt(), -2000, 2000);
+        rigPbtHz_ = v;
+        radio_->setPbtHz(Rx::Main, v);
+        if (panel_) panel_->showPbt(v);
+    } else if (cmd == "afVol") {
+        const int maxV = radio_->caps().afVolumeMax;
+        const int v = std::clamp(c.value("value").toInt(), 0, maxV);
+        if (muted_[0] && muteBtn_[0]) muteBtn_[0]->setChecked(false);
+        muted_[0] = false;
+        vol_[0] = v;
+        if (volSl_[0]) {
+            const QSignalBlocker b(volSl_[0]);
+            volSl_[0]->setValue(v);
+        }
+        if (volLbl_[0]) volLbl_[0]->setText(QString::number(v));
+        radio_->setAfVolume(Rx::Main, v);
+    } else if (cmd == "muteA") {
+        const bool on = c.value("on").toBool();
+        if (muteBtn_[0] && muteBtn_[0]->isChecked() != on) muteBtn_[0]->click();
+    } else if (cmd == "lockA") {
+        const bool on = c.value("on").toBool();
+        vfoLockA_ = on;
+        radio_->setVfoLock('A', on);
+        if (lockBtn_[0]) {
+            const QSignalBlocker b(lockBtn_[0]);
+            lockBtn_[0]->setChecked(on);
+        }
+        if (pan_) pan_->setVfoLocks(vfoLockA_, vfoLockB_);
+    } else if (cmd == "rfGain") {
+        const int v = std::clamp(c.value("value").toInt(), 0, 100);
+        rxCtl_[0].gain = v;
+        radio_->setRfGain(Rx::Main, v);
+        if (rxTarget_ == Rx::Main && panel_) panel_->showRfGain(v);
+    } else if (cmd == "atten") {
+        const int s = std::clamp(c.value("step").toInt(), 0, 3);
+        rxCtl_[0].atten = s;
+        radio_->setAttenuator(Rx::Main, s);
+        if (rxTarget_ == Rx::Main && panel_) panel_->showAtten(s);
+    } else if (cmd == "preamp") {
+        const bool on = c.value("on").toBool();
+        rxCtl_[0].pre = on ? 1 : 0;
+        radio_->setPreamp(Rx::Main, on);
+        if (rxTarget_ == Rx::Main && panel_) panel_->showPreamp(on);
+    } else if (cmd == "agc") {
+        const QString a = c.value("agc").toString().toUpper();
+        if (a.isEmpty()) return {{"ok", false}, {"error", "Missing agc"}};
+        const char ch = a[0].toLatin1();
+        rxCtl_[0].agc = ch;
+        radio_->setAgc(Rx::Main, ch);
+        if (rxTarget_ == Rx::Main && panel_) panel_->showAgc(ch);
+    } else if (cmd == "agcThr") {
+        const double v = std::clamp(c.value("value").toDouble(), 1.0, 150.0);
+        rxCtl_[0].thr = v;
+        radio_->setAgcThreshold(Rx::Main, v);
+        if (rxTarget_ == Rx::Main && panel_) panel_->showAgcThreshold(v);
+    } else if (cmd == "agcHang") {
+        const double v = std::clamp(c.value("value").toDouble(), 0.0, 10.0);
+        rxCtl_[0].hang = v;
+        radio_->setAgcHang(Rx::Main, v);
+        if (rxTarget_ == Rx::Main && panel_) panel_->showAgcHang(v);
+    } else if (cmd == "agcDecay") {
+        const int v = std::clamp(c.value("value").toInt(), 1, 500);
+        rxCtl_[0].decay = v;
+        radio_->setAgcDecay(Rx::Main, v);
+        if (rxTarget_ == Rx::Main && panel_) panel_->showAgcDecay(v);
+    } else if (cmd == "nr") {
+        const int v = std::clamp(c.value("value").toInt(), 0, 9);
+        rxCtl_[0].nr = v;
+        radio_->setNoiseReduction(Rx::Main, v);
+        if (rxTarget_ == Rx::Main && panel_) panel_->showNr(v);
+    } else if (cmd == "nb") {
+        const int v = std::clamp(c.value("value").toInt(), 0, 9);
+        rxCtl_[0].nb = v;
+        radio_->setNoiseBlanker(Rx::Main, v);
+        if (rxTarget_ == Rx::Main && panel_) panel_->showNb(v);
+    } else if (cmd == "anf") {
+        const int v = std::clamp(c.value("value").toInt(), 0, 9);
+        rxCtl_[0].an = v;
+        radio_->setAutoNotch(Rx::Main, v);
+        if (rxTarget_ == Rx::Main && panel_) panel_->showAutoNotch(v);
+    } else if (cmd == "txPower") {
+        int v = std::clamp(c.value("value").toInt(), 0, 100);
+        if (txBar_ && txBar_->ampMode() && v > txBar_->ampLimit()) v = txBar_->ampLimit();
+        lastTxPwr_ = v;
+        radio_->setTxPower(v);
+        if (txBar_) txBar_->showTxPower(v);
+    } else if (cmd == "micGain") {
+        const int v = std::clamp(c.value("value").toInt(), 0, 100);
+        micNow_ = v;
+        radio_->setMicGain(v);
+        if (txBar_) txBar_->showMicGain(v);
+    } else if (cmd == "txFilter") {
+        const int v = std::clamp(c.value("value").toInt(), 1500, 3900);
+        txBwHz_ = v;
+        radio_->setTxFilter(v);
+        if (txBar_) txBar_->showTxFilter(v);
+    } else if (cmd == "speechProc") {
+        const int v = std::clamp(c.value("value").toInt(), 0, 9);
+        lastSpeechProc_ = v;
+        radio_->setSpeechProc(v);
+        if (txBar_) txBar_->showSpeechProc(v);
+    } else if (cmd == "tuner") {
+        const bool on = c.value("on").toBool();
+        tunerOn_ = on;
+        radio_->setTunerEnabled(on);
+        if (txBar_) txBar_->showTuner(on);
+    } else if (cmd == "mox") {
+        setMox(c.value("on").toBool());
+    } else {
+        return {{"ok", false}, {"error", "Unknown command: " + cmd}};
+    }
+
+    return {{"ok", true}, {"state", remoteStateJson()}};
 }
 
 } // namespace ttc

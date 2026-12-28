@@ -8,6 +8,7 @@
 #include "sdr/SdrRx.h"
 #endif
 #include "app/Bands.h"
+#include <QRandomGenerator>
 #include "app/MainWindowInternal.h"
 #include "contest/ContestDeck.h"
 #include "contest/ContestEngine.h"
@@ -2228,6 +2229,7 @@ MainWindow::MainWindow(QWidget* parent)
     connect(sdrMenu->addAction("Digi (fldigi) window…"), &QAction::triggered,
             this, [this] { openDigiWindow(); });
     setupWinlinkUi(sdrMenu);                      // right below fldigi
+    setupRemoteUi(sdrMenu);                       // iPhone Remote web app
     auto* txTick = new QTimer(this);
     txTick->setInterval(100);
     connect(txTick, &QTimer::timeout, this, [this, ifGain, lna] {
@@ -2633,6 +2635,9 @@ MainWindow::MainWindow(QWidget* parent)
             [this](int, int) { radioTx_ = false; });
     connect(radio_, &RadioController::txMeterReported, this,
             [this](double fwd, double ref, double swr) {
+                remoteFwdWatts_ = fwd;
+                remoteRefWatts_ = ref;
+                remoteSwr_ = swr;
                 smeter_->setTxLevel(fwd, ref, swr);
                 rigctld_.cachePtt(true);            // radio is provably keyed
                 // Amp protection, fast path: actual forward power well above
@@ -3655,6 +3660,46 @@ MainWindow::MainWindow(QWidget* parent)
     statusBar()->showMessage(
         listening ? "rigctld emulation on :4532  |  radio: not connected (wire /dev/orion)"
                   : "FAILED to bind :4532 (already in use? stop flrig/rigctld)");
+
+    // Embedded iPhone remote control web app (PWA over Wi-Fi / Tailscale).
+    remoteWeb_.setStateProvider([this] { return remoteStateJson(); });
+    remoteWeb_.setCommandHandler([this](const QJsonObject& c) { return handleRemoteCmd(c); });
+    connect(&remoteAudio_, &RemoteAudioServer::txPttRequested, this, [this](bool on) {
+        if (on) {
+            preRemoteDigital_ = digital_;
+            if (remoteAutoDig_ && !digital_) setDigitalMode(true);
+            remoteKeyedTx_ = true;
+            setMox(true);
+        } else {
+            if (remoteKeyedTx_) {
+                setMox(false);
+                remoteKeyedTx_ = false;
+                if (remoteAutoDig_ && !preRemoteDigital_ && digital_)
+                    setDigitalMode(false);
+            }
+        }
+    });
+    connect(&remoteAudio_, &RemoteAudioServer::statusMessage, this,
+            [this](const QString& m) { statusBar()->showMessage(m, 4500); });
+    {
+        QSettings st;
+        QString rpin = st.value("remote/pin").toString().trimmed();
+        if (rpin.isEmpty()) {
+            rpin = QString::number(QRandomGenerator::global()->bounded(1000, 10000));
+            st.setValue("remote/pin", rpin);
+        }
+        remoteAutoDig_ = st.value("remote/autoDig", true).toBool();
+        const QString rxDev = st.value("remote/rxAudio").toString().trimmed();
+        const QString txDev = st.value("remote/txAudio").toString().trimmed();
+        remoteAudio_.setDevices(rxDev.isEmpty() ? radioSource_ : rxDev,
+                                txDev.isEmpty() ? radioSink_   : txDev);
+        const bool enabled = st.value("remote/enabled", true).toBool();
+        const quint16 rport = static_cast<quint16>(std::clamp(st.value("remote/port", 8080).toInt(), 1024, 65534));
+        if (enabled && !std::getenv("TTC_SELFTEST")) {
+            remoteWeb_.start(rport, rpin);
+            remoteAudio_.start(static_cast<quint16>(rport + 1), rpin);
+        }
+    }
 
 #ifdef HAVE_SDRPLAY
     // IQ -> FFT -> panadapter. The spectrum callback runs on the SDR thread, so
