@@ -332,7 +332,7 @@ R"html(
   <div class="modal">
     <h2>Orion II Remote</h2>
     <p>Enter the PIN shown in <b>SDR ▾ → iPhone Remote…</b> on your PC.</p>
-    <input id="pinInput" class="pin-in" inputmode="numeric" maxlength="12" placeholder="PIN">
+    <input id="pinInput" class="pin-in" inputmode="numeric" autocomplete="off" autocorrect="off" autocapitalize="off" maxlength="12" placeholder="PIN">
     <button id="pinSave" class="btn-pri">Unlock</button>
     <div id="pinErr" class="err"></div>
   </div>
@@ -424,26 +424,56 @@ R"html(<script>
     [...fg.children].forEach(el => el.classList.toggle('on', Number(el.dataset.bw) === Math.round(bw)));
   }
 
-  function showPinModal(msg){
+  function showPinModal(msg, resetInput=false){
+    authBlocked = true;
+    clearTimeout(pollTimer);
     $('pinErr').textContent = msg || '';
-    $('pinInput').value = pin;
-    $('pinModal').classList.add('on');
+    const m = $('pinModal');
+    const wasOpen = m.classList.contains('on');
+    if (resetInput || !wasOpen) $('pinInput').value = pin;
+    m.classList.add('on');
   }
-  $('btnLock').onclick = () => showPinModal('');
-  $('pinSave').onclick = () => {
-    pin = $('pinInput').value.trim();
-    localStorage.setItem('orion_pin', pin);
-    $('pinModal').classList.remove('on');
-    poll();
+  $('btnLock').onclick = () => showPinModal('', true);
+  $('pinInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('pinSave').click(); });
+  $('pinSave').onclick = async () => {
+    const candidate = $('pinInput').value.trim();
+    if (!candidate){ $('pinErr').textContent = 'Enter your 4-digit PIN.'; return; }
+    $('pinErr').textContent = 'Checking…';
+    $('pinSave').disabled = true;
+    try {
+      const ctrl = new AbortController();
+      const tmo = setTimeout(() => ctrl.abort(), 3000);
+      const r = await fetch('/api/state', {headers:{'X-Pin': candidate}, signal: ctrl.signal, cache: 'no-store'});
+      clearTimeout(tmo);
+      if (r.status === 401){
+        $('pinErr').textContent = 'Incorrect PIN — check SDR ▾ → iPhone Remote… on your PC.';
+        return;
+      }
+      const j = await r.json();
+      if (!j || !j.ok){ $('pinErr').textContent = 'Unexpected server response.'; return; }
+      pin = candidate;
+      localStorage.setItem('orion_pin', pin);
+      authBlocked = false;
+      $('pinErr').textContent = '';
+      $('pinModal').classList.remove('on');
+      render(j);
+      scheduleNextPoll(600);
+    } catch(e){
+      $('pinErr').textContent = 'Could not reach PC — check Wi-Fi / Tailscale.';
+    } finally {
+      $('pinSave').disabled = false;
+    }
   };
 
+  let authBlocked = false;
   async function api(path, opts={}){
     const headers = Object.assign({'X-Pin': pin}, opts.headers||{});
     const ctrl = new AbortController();
     const tmo = setTimeout(() => ctrl.abort(), 2500);
     try {
       const r = await fetch(path, Object.assign({}, opts, {headers, signal: ctrl.signal, cache: 'no-store'}));
-      if (r.status === 401){ showPinModal('Incorrect PIN — try again.'); throw new Error('401'); }
+      if (r.status === 401){ showPinModal('Incorrect PIN — check SDR ▾ → iPhone Remote… on your PC.', false); throw new Error('401'); }
+      authBlocked = false;
       return await r.json();
     } finally {
       clearTimeout(tmo);
@@ -527,11 +557,11 @@ R"html(<script>
   let pollBusy = false, pollFail = 0;
   function scheduleNextPoll(ms){
     clearTimeout(pollTimer);
-    if (document.hidden) return;
+    if (document.hidden || authBlocked) return;
     pollTimer = setTimeout(poll, ms);
   }
   async function poll(){
-    if (pollBusy || document.hidden) return;
+    if (pollBusy || document.hidden || authBlocked) return;
     pollBusy = true;
     try{
       const j = await api('/api/state');
@@ -543,7 +573,7 @@ R"html(<script>
       }
     } finally {
       pollBusy = false;
-      scheduleNextPoll(pollFail > 0 ? Math.min(3000, 600 * pollFail) : 600);
+      if (!authBlocked) scheduleNextPoll(pollFail > 0 ? Math.min(3000, 600 * pollFail) : 600);
     }
   }
 
@@ -869,7 +899,7 @@ R"html(  function downsampleToI16(f32, srcRate, dstRate){
       clearTimeout(pollTimer);
     } else {
       pollFail = 0;
-      poll();
+      if (!authBlocked) poll();
       if (audCtx && audCtx.state !== 'running') audCtx.resume().catch(()=>{});
       if (rxOn && (!audWs || audWs.readyState !== 1)){
         connectAudioWs().then(ws => {
@@ -881,7 +911,8 @@ R"html(  function downsampleToI16(f32, srcRate, dstRate){
     }
   });
 
-  poll();
+  if (!pin){ showPinModal('Enter your 4-digit PIN to connect.', true); }
+  else { poll(); }
 })();
 </script>
 </body>
