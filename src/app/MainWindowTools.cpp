@@ -3526,6 +3526,8 @@ QJsonObject MainWindow::remoteStateJson() const {
     o["txFilter"]    = txBwHz_;
     o["speechProc"]  = lastSpeechProc_;
     o["tuner"]       = tunerOn_;
+    o["tuning"]      = tuning_;
+    o["tuneLevel"]   = txBar_ ? txBar_->tuneLevel() : 20;
     return o;
 }
 
@@ -3673,6 +3675,13 @@ QJsonObject MainWindow::handleRemoteCmd(const QJsonObject& c) {
         tunerOn_ = on;
         radio_->setTunerEnabled(on);
         if (txBar_) txBar_->showTuner(on);
+    } else if (cmd == "tune") {
+        const bool on = c.value("on").toBool();
+        if (txBar_) {
+            if (on && !tunerOn_) txBar_->showTuneActive(true);
+            else if (!on) txBar_->showTuneActive(false);
+            emit txBar_->tuneToggled(on);
+        }
     } else if (cmd == "mox") {
         setMox(c.value("on").toBool());
     } else {
