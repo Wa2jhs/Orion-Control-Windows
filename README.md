@@ -35,7 +35,7 @@ Built from upstream `v0.2.6-2026.12.16` with UI and Ten-Tec Orion II usability m
 - **100 kHz startup panadapter zoom:** Opens at `100 kHz` span by default (previously `250 kHz`) with the ZOOM slider synced.
 - **Clock beside VFO B (Original / Classic layout):** Moves the UTC/local/weather clock out of the bottom of the right sidebar into the open space right beside **VFO B** (opposite the S-meter), while keeping **DISPLAY → Clock** working.
 - **`CTUN` and `VIEW` beside `LOCK`:** Keeps `MUTE`, `LOCK`, and `CTUN`/`VIEW` packed cleanly together (`6 px` gap) even with Large VFO digits enabled.
-- **Built-in iPhone Remote Control (PWA) + Live RX/TX Audio:** Embedded PIN-protected HTTP/JSON server (`port 8080`) plus bidirectional WebSocket audio bridge (`port 8081`, `16 kHz` mono Int16 PCM), configured under **SDR ▾ → iPhone Remote…**. Installable to the iPhone Home Screen (*Safari → Share → Add to Home Screen*). Supports live S-meter/PWR+SWR bar, **live RX audio streaming**, **live TX mic / PTT** (with auto ACC Line-In `DIG` switching, RX-mute feedback guard, and 1.5 s disconnect/silence TX watchdog), VFO A/B + swap, drag-to-tune jog strip, direct kHz keypad, bands, modes, 2×4 SSB filter grid, RX/DSP/TX sliders with `−`/`+` step buttons (including native `0–255` AF volume and `1–500` DCY), internal tuner, and MOX/PTT (with desktop safety refusals and 3-minute failsafe). RX audio works immediately over home Wi-Fi; iPhone TX mic requires HTTPS via free Tailscale Serve (exact commands shown in the dialog).
+- **Built-in iPhone Remote Control (PWA) + Live RX/TX Audio:** Embedded PIN-protected HTTP/JSON server (`port 8080`) plus bidirectional WebSocket audio bridge (`port 8081`, `16 kHz` mono Int16 PCM), configured under **SDR ▾ → iPhone Remote…**. Installable to the iPhone Home Screen (*Safari → Share → Add to Home Screen*). Supports live S-meter/PWR+SWR bar, **live RX audio streaming**, **live TX mic / PTT** (with auto ACC Line-In `DIG` switching, RX-mute feedback guard, and 1.5 s disconnect/silence TX watchdog), VFO A/B + swap, drag-to-tune jog strip, direct kHz keypad, bands, modes, 2×4 SSB filter grid, RX/DSP/TX sliders with `−`/`+` step buttons (including native `0–255` AF volume and `1–500` DCY), internal tuner (`TUNER`), low-power `TUNE` carrier / auto-tune (`*TTT`), and MOX/PTT (with desktop safety refusals and 3-minute failsafe). RX audio works immediately over home Wi-Fi; iPhone TX mic requires HTTPS via free Tailscale Serve (exact commands shown in the dialog).
 - **`ACC AUD` digital audio dialog:** Added to the 3rd slot of row 3 in **TOOLS** (3×3 grid) to pick separate **ACC Audio In (RX)** and **ACC Audio Out (TX)** devices, adjust **ACC In Gain (`*TI`, `0–100`)** with `−`/`+` step buttons, refresh devices, and persist settings.
 
 > **Status: ALPHA, Orion-only.** The Omni VII personality exists in the code
@@ -49,7 +49,7 @@ Download the custom Windows build from this fork's
 
 | Release | Tag | Package | Notes |
 |---|---|---|---|
-| **Orion Windows Control** | [`Orion`](https://github.com/Wa2jhs/Orion-Control-Windows/releases/tag/Orion) | `tentec-console-v0.2.6-2026.12.16-ssb-filters-win64.zip` | Custom `Wa2jhs` build based on upstream `v0.2.6-2026.12.16` with all features above enabled (RADE, WDSP, GPU panadapter, Copy Assist / whisper.cpp, SDRplay RSP v3.15). |
+| **Orion Windows Control** | [`Orion`](https://github.com/Wa2jhs/Orion-Control-Windows/releases/tag/Orion) | `tentec-console-v1.2.6-2026.12.29-Orion-win64.zip` | Custom `Wa2jhs` build based on upstream `v0.2.6-2026.12.16` with all features above enabled (RADE, WDSP, GPU panadapter, Copy Assist / whisper.cpp, SDRplay RSP v3.15). |
 
 **Windows may warn "Windows protected your PC"** when you first run the
 program, because it is not code-signed. Click **More info**, then **Run
@@ -62,7 +62,7 @@ anyway**.
    installer. It is proprietary, so it is never bundled here; the console
    finds your install by itself. Skip this step and the console runs
    radio-only with a dark panadapter.
-2. Download `tentec-console-v0.2.6-2026.12.16-ssb-filters-win64.zip` from
+2. Download `tentec-console-v1.2.6-2026.12.29-Orion-win64.zip` from
    **[Releases](https://github.com/Wa2jhs/Orion-Control-Windows/releases/tag/Orion)**.
 3. Right-click the zip and choose **Extract All**, then run
    `tentec-console.exe` in the extracted folder. Do not run it from inside
