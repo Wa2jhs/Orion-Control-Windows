@@ -324,7 +324,10 @@ R"html(
     <button class="sl-step" data-sl="speechProc" data-d="1">+</button>
     <div id="val-speechProc" class="sl-val">--</div>
   </div>
-  <button id="btnTuner" class="chip" style="width:100%;margin-top:6px;">INTERNAL TUNER</button>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+    <button id="btnTuner" class="chip" style="padding:11px 6px;">TUNER (OFF)</button>
+    <button id="btnTune" class="chip warn" style="padding:11px 6px;">TUNE</button>
+  </div>
   <button id="btnMox" class="mox-btn">MOX / PTT (OFF)</button>
 </div>
 
@@ -498,8 +501,9 @@ R"html(<script>
   function render(s){
     state = s;
     const dot = $('dot');
-    dot.className = 'dot ' + (s.tx ? 'tx' : (s.connected ? 'ok' : 'warn'));
-    $('txBanner').classList.toggle('on', !!s.tx);
+    dot.className = 'dot ' + ((s.tx || s.tuning) ? 'tx' : (s.connected ? 'ok' : 'warn'));
+    $('txBanner').textContent = s.tuning ? 'TUNING CARRIER ACTIVE' : 'TRANSMITTING (MOX ON)';
+    $('txBanner').classList.toggle('on', !!(s.tx || s.tuning));
     $('freqA').innerHTML = fmtFreqA(s.freqA);
     $('freqB').textContent = fmtFreqPlain(s.freqB);
     $('bandTag').textContent = s.bandA ? s.bandA+'m' : 'GEN';
@@ -549,6 +553,10 @@ R"html(<script>
     setSlider('txFilter', s.txFilter, s.txFilter);
     setSlider('speechProc', s.speechProc, s.speechProc===0?'off':s.speechProc);
     $('btnTuner').classList.toggle('on', !!s.tuner);
+    $('btnTuner').textContent = s.tuner ? 'TUNER (ON)' : 'TUNER (OFF)';
+    const tb = $('btnTune');
+    tb.classList.toggle('on', !!s.tuning);
+    tb.textContent = s.tuning ? 'TUNE (STOP)' : (s.tuner ? 'TUNE (AUTO)' : `TUNE (${s.tuneLevel||20}W)`);
     const mb = $('btnMox');
     mb.classList.toggle('on', !!s.tx);
     mb.textContent = s.tx ? 'MOX / PTT (ON — TAP TO UNKEY)' : 'MOX / PTT (OFF)';
@@ -591,6 +599,7 @@ R"html(<script>
     b.onclick = () => sendCmd({cmd:'agc', agc:b.dataset.agc});
   });
   $('btnTuner').onclick = () => sendCmd({cmd:'tuner', on:!(state && state.tuner)});
+  $('btnTune').onclick = () => sendCmd({cmd:'tune', on:!(state && state.tuning)});
   $('btnMox').onclick = () => sendCmd({cmd:'mox', on:!(state && state.tx)});
 
   document.querySelectorAll('.tab').forEach(t => {
