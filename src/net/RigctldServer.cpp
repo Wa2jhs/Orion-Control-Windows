@@ -58,8 +58,8 @@ static const char* const kModeList = "USB LSB CW CWR AM FM";
 // (Found via Not1MM, whose Radio init sends "M VFOA ?" once at startup.)
 // Never guess a mode.
 static bool hamlibToMode(const QByteArray& s, Mode& out) {
-    if (s == "USB") { out = Mode::USB; return true; }
-    if (s == "LSB") { out = Mode::LSB; return true; }
+    if (s == "USB" || s == "PKTUSB") { out = Mode::USB; return true; }
+    if (s == "LSB" || s == "PKTLSB") { out = Mode::LSB; return true; }
     if (s == "CW")  { out = Mode::CWU; return true; }
     if (s == "CWR") { out = Mode::CWL; return true; }
     if (s == "AM")  { out = Mode::AM;  return true; }
@@ -192,6 +192,7 @@ QByteArray RigctldServer::handleExtended(const QByteArray& cmd,
     } else if (name == "set_ptt") {
         if (!a.isEmpty()) {
             ptt_ = a[0].toInt() != 0;
+            std::fprintf(stderr, "[rigctld] PTT -> %s (ext)\n", ptt_ ? "ON" : "OFF");
             emit pttRequested(ptt_);
         }
     } else if (name == "set_vfo" || name == "set_rit" || name == "set_xit"
@@ -304,6 +305,7 @@ QByteArray RigctldServer::handleLine(const QByteArray& line) {
             if (!tok.isEmpty()) {
                 const bool on = tok[0].toInt() != 0;
                 ptt_ = on;                          // optimistic; polls confirm
+                std::fprintf(stderr, "[rigctld] PTT -> %s\n", on ? "ON" : "OFF");
                 emit pttRequested(on);
             }
             return "RPRT 0\n";
