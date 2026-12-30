@@ -69,6 +69,10 @@ private:
     QWebSocket* txClient_ = nullptr;
     bool txActive_ = false;
     qint64 lastTxPacketMs_ = 0;
+    qint64 txBytes_ = 0;
+    qint64 lastTxAckMs_ = 0;
+    int txPeak_ = 0;
+    int txMaxPeak_ = 0;
     QTimer* watchdog_ = nullptr;
 
     quint16 port_ = 8081;

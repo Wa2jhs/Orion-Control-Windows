@@ -14,6 +14,9 @@
 #include <QUrlQuery>
 #include <QWebSocket>
 #include <QWebSocketServer>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 
 namespace ttc {
 
@@ -174,24 +177,34 @@ void RemoteAudioServer::onTextMessage(const QString& msg) {
             }
             txClient_ = ws;
             txActive_ = true;
+            txBytes_ = 0;
+            txPeak_ = 0;
+            txMaxPeak_ = 0;
             lastTxPacketMs_ = QDateTime::currentMSecsSinceEpoch();
+            lastTxAckMs_ = lastTxPacketMs_;
 #ifdef HAVE_QTMULTIMEDIA
             if (!sink_) {
                 sink_ = std::make_unique<PcmSink>();
                 sink_->useOwnThread();
                 connect(sink_.get(), &PcmSink::errorText, this, [this](const QString& e) {
+                    std::fprintf(stderr, "[remote-audio] TX sink error: %s\n", e.toUtf8().constData());
                     emit statusMessage(QString("Remote TX audio error: %1").arg(e));
                 });
             }
             if (!sink_->running()) {
-                if (!sink_->start(txMatch_, kSampleRate, 60, 800)) {
+                // Generous 160 ms device buffer / 1500 ms queue cap absorbs LTE/DERP jitter.
+                if (!sink_->start(txMatch_, kSampleRate, 160, 1500)) {
+                    std::fprintf(stderr, "[remote-audio] TX failed to open output: %s\n",
+                                 txMatch_.toUtf8().constData());
                     emit statusMessage(QStringLiteral("Remote TX audio: failed to open output device"));
                     stopTxInternal(false);
-                    ws->sendTextMessage(QStringLiteral(R"({"type":"error","msg":"PC TX audio output failed"})"));
+                    ws->sendTextMessage(QStringLiteral(R"({"type":"txStopped","reason":"PC TX audio output failed"})"));
                     return;
                 }
             }
 #endif
+            std::fprintf(stderr, "[remote-audio] TX started -> %s\n",
+                         txMatch_.isEmpty() ? "(default)" : txMatch_.toUtf8().constData());
             if (watchdog_ && !watchdog_->isActive()) watchdog_->start();
             emit txPttRequested(true);
             emit statusMessage(QStringLiteral("Remote TX audio ACTIVE"));
@@ -206,14 +219,33 @@ void RemoteAudioServer::onTextMessage(const QString& msg) {
 void RemoteAudioServer::onBinaryMessage(const QByteArray& data) {
     auto* ws = qobject_cast<QWebSocket*>(sender());
     if (!ws || ws != txClient_ || !txActive_ || data.isEmpty()) return;
-    lastTxPacketMs_ = QDateTime::currentMSecsSinceEpoch();
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    lastTxPacketMs_ = nowMs;
+    const qint64 evenBytes = data.size() & ~1LL;
+    if (evenBytes <= 0) return;
+    txBytes_ += evenBytes;
+    const auto* s = reinterpret_cast<const int16_t*>(data.constData());
+    const qint64 n = evenBytes / 2;
+    for (qint64 i = 0; i < n; ++i) {
+        const int a = std::abs(int(s[i]));
+        if (a > txPeak_) txPeak_ = a;
+        if (a > txMaxPeak_) txMaxPeak_ = a;
+    }
 #ifdef HAVE_QTMULTIMEDIA
     if (sink_ && sink_->running()) {
-        // Ensure even byte count for Int16 PCM frames.
-        const qint64 evenBytes = data.size() & ~1LL;
-        if (evenBytes > 0) sink_->write(data.constData(), evenBytes);
+        sink_->write(data.constData(), evenBytes);
     }
 #endif
+    if (nowMs - lastTxAckMs_ >= 500) {
+        const QJsonObject ack{
+            {"type", "txAck"},
+            {"bytes", static_cast<double>(txBytes_)},
+            {"peak", txPeak_}
+        };
+        ws->sendTextMessage(QString::fromUtf8(QJsonDocument(ack).toJson(QJsonDocument::Compact)));
+        txPeak_ = 0;
+        lastTxAckMs_ = nowMs;
+    }
 }
 
 void RemoteAudioServer::onWatchdog() {
@@ -222,8 +254,15 @@ void RemoteAudioServer::onWatchdog() {
         return;
     }
     const qint64 elapsed = QDateTime::currentMSecsSinceEpoch() - lastTxPacketMs_;
-    if (elapsed > 1500) {
-        emit statusMessage(QStringLiteral("Remote TX watchdog: no phone audio for 1.5s — un-keying"));
+    // 3.0 s tolerates cellular LTE handoffs and Tailscale DERP warmup.
+    if (elapsed > 3000) {
+        std::fprintf(stderr, "[remote-audio] TX watchdog timeout after %lld ms (received %lld bytes, maxPeak=%d)\n",
+                     static_cast<long long>(elapsed), static_cast<long long>(txBytes_), txMaxPeak_);
+        if (txClient_ && txClient_->isValid()) {
+            txClient_->sendTextMessage(
+                QStringLiteral(R"json({"type":"txStopped","reason":"No phone mic audio for 3s (unkeyed)"})json"));
+        }
+        emit statusMessage(QStringLiteral("Remote TX watchdog: no phone audio for 3s — un-keying"));
         stopTxInternal(true);
         notifyCounts();
     }
@@ -238,6 +277,8 @@ void RemoteAudioServer::stopTxInternal(bool emitUnkey) {
     if (sink_ && sink_->running()) sink_->stop();
 #endif
     if (wasActive && emitUnkey) {
+        std::fprintf(stderr, "[remote-audio] TX stopped (received %lld bytes, maxPeak=%d)\n",
+                     static_cast<long long>(txBytes_), txMaxPeak_);
         emit txPttRequested(false);
         emit statusMessage(QStringLiteral("Remote TX audio stopped"));
     }

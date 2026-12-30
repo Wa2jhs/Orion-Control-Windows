@@ -774,6 +774,15 @@ R"html(  // ---- Live bidirectional WebSocket audio (16 kHz Int16 LE mono) ----
             const m = JSON.parse(ev.data);
             if (m.type === 'hello' && m.rate) audRate = m.rate;
             else if (m.type === 'error') setAudStatus(m.msg || 'Audio error', '#ff7b7b');
+            else if (m.type === 'txStopped'){
+              stopTxMic(false);
+              setAudStatus(m.reason || 'TX stopped', 'var(--amber)');
+            } else if (m.type === 'txAck' && txOn){
+              const pkPct = Math.min(100, Math.round(((m.peak || 0) / 32768) * 140));
+              $('rxLvlBar').style.width = pkPct + '%';
+              const kb = Math.round((m.bytes || 0) / 1024);
+              setAudStatus(`TX PC recv ${kb} KB · ${pkPct}%`, '#ff7b7b');
+            }
           } catch(e){}
           return;
         }
@@ -831,6 +840,7 @@ R"html(  function downsampleToI16(f32, srcRate, dstRate){
     txOn = false;
     setAudioSession('playback');
     if (micProc){ try { micProc.disconnect(); } catch(e){} micProc = null; }
+    if (window._ttcMicWorklet){ try { window._ttcMicWorklet.port.onmessage = null; window._ttcMicWorklet.disconnect(); } catch(e){} window._ttcMicWorklet = null; }
     if (micSrc){ try { micSrc.disconnect(); } catch(e){} micSrc = null; }
     if (micStream){ micStream.getTracks().forEach(t => t.stop()); micStream = null; }
     if (notify && audWs && audWs.readyState === 1) audWs.send(JSON.stringify({tx:false}));
@@ -880,8 +890,10 @@ R"html(  function downsampleToI16(f32, srcRate, dstRate){
     try {
       setAudStatus('Opening mic…', 'var(--amber)');
       try {
+        // RX speaker is muted during TX, so disable echoCancellation/noiseSuppression
+        // (iOS Safari often gates voice to zero when they are enabled).
         micStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true }
         });
       } catch(e1){
         if (e1 && e1.name === 'OverconstrainedError')
@@ -890,19 +902,72 @@ R"html(  function downsampleToI16(f32, srcRate, dstRate){
           throw e1;
       }
       const ws = await connectAudioWs();
+      if (audCtx.state !== 'running') { try { await audCtx.resume(); } catch(e){} }
       txOn = true;
+      let txSentBytes = 0, txStatT = performance.now(), txLocalPeak = 0;
+      const sendMicChunk = inp => {
+        if (!txOn || !audWs || audWs.readyState !== 1) return;
+        const pcm = downsampleToI16(inp, audCtx.sampleRate, audRate);
+        if (!pcm.length) return;
+        const copy = new Int16Array(pcm);
+        audWs.send(copy.buffer);
+        txSentBytes += copy.byteLength;
+        for (let i=0;i<copy.length;i+=4){ const a = Math.abs(copy[i]); if (a > txLocalPeak) txLocalPeak = a; }
+        const nowMs = performance.now();
+        if (nowMs - txStatT >= 350){
+          const pct = Math.min(100, Math.round((txLocalPeak / 32768) * 140));
+          $('rxLvlBar').style.width = pct + '%';
+          const kbps = Math.round((txSentBytes / Math.max(0.1, (nowMs - txStatT)/1000)) / 1024);
+          setAudStatus(`TX ↑ ${kbps} KB/s (${audCtx.state})`, '#ff7b7b');
+          txSentBytes = 0; txLocalPeak = 0; txStatT = nowMs;
+        }
+      };
       ws.send(JSON.stringify({tx:true}));
       micSrc = audCtx.createMediaStreamSource(micStream);
-      micProc = audCtx.createScriptProcessor(2048, 1, 1);
-      micProc.onaudioprocess = ev => {
-        if (!txOn || !audWs || audWs.readyState !== 1) return;
-        const pcm = downsampleToI16(ev.inputBuffer.getChannelData(0), audCtx.sampleRate, audRate);
-        if (pcm.length) audWs.send(pcm.buffer);
-      };
-      micSrc.connect(micProc);
-      micProc.connect(audCtx.destination);
+)html",
+R"html(      let usedWorklet = false;
+      if (audCtx.audioWorklet && window.AudioWorkletNode && window.Blob && window.URL){
+        try {
+          if (!window._ttcWorkletLoaded){
+            const code = `class PcmCap extends AudioWorkletProcessor {
+              constructor(){ super(); this._buf = []; }
+              process(inputs){
+                const ch = inputs[0] && inputs[0][0];
+                if (ch){
+                  for (let i=0;i<ch.length;i++) this._buf.push(ch[i]);
+                  if (this._buf.length >= 1024){
+                    this.port.postMessage(new Float32Array(this._buf));
+                    this._buf = [];
+                  }
+                }
+                return true;
+              }
+            } registerProcessor('ttc-pcm-cap', PcmCap);`;
+            const url = URL.createObjectURL(new Blob([code], {type:'application/javascript'}));
+            await audCtx.audioWorklet.addModule(url);
+            URL.revokeObjectURL(url);
+            window._ttcWorkletLoaded = true;
+          }
+          const node = new AudioWorkletNode(audCtx, 'ttc-pcm-cap');
+          node.port.onmessage = ev => sendMicChunk(ev.data);
+          micSrc.connect(node);
+          node.connect(audCtx.destination);
+          window._ttcMicWorklet = node;
+          usedWorklet = true;
+        } catch(we){ usedWorklet = false; }
+      }
+      if (!usedWorklet){
+        micProc = audCtx.createScriptProcessor(2048, 1, 1);
+        window._ttcMicProc = micProc;
+        micProc.onaudioprocess = ev => {
+          sendMicChunk(ev.inputBuffer.getChannelData(0));
+          ev.outputBuffer.getChannelData(0).fill(0);
+        };
+        micSrc.connect(micProc);
+        micProc.connect(audCtx.destination);
+      }
       updateAudBtns();
-      setAudStatus('TX live (RX muted)', '#ff7b7b');
+      setAudStatus(`TX live (${usedWorklet?'WL':'SP'} · ${audCtx.state})`, '#ff7b7b');
     } catch(e){
       stopTxMic(false);
       const detail = (e && (e.name || e.message)) ? `${e.name || 'Err'}: ${e.message || ''}` : 'Mic error';
