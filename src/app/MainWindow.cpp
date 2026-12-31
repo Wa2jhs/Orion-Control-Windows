@@ -413,6 +413,24 @@ MainWindow::MainWindow(QWidget* parent)
         QSignalBlocker block(zoom);
         zoom->setValue(sliderFromSpan(pan_->viewSpanHz()));
     }
+    if (QComboBox* stepBox = zoomBlock_->stepCombo()) {
+        const int savedStep = QSettings().value("ui/tuneStepHz", 100).toInt();
+        const int idx = stepBox->findData(savedStep);
+        tuneStepHz_ = idx >= 0 ? savedStep : 100;
+        {
+            const QSignalBlocker b(stepBox);
+            stepBox->setCurrentIndex(idx >= 0 ? idx : 1);
+        }
+        connect(stepBox, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                [this, stepBox](int i) {
+            const int hz = stepBox->itemData(i).toInt();
+            if (hz > 0) {
+                tuneStepHz_ = hz;
+                QSettings().setValue("ui/tuneStepHz", hz);
+                statusBar()->showMessage(QString("Tuning step: %1").arg(stepBox->itemText(i)), 3000);
+            }
+        });
+    }
 
     // All toolbar dropdowns share the console's dark look — without this the
     // QMenu frame and plain actions render in the system (light) theme.
@@ -2461,9 +2479,7 @@ MainWindow::MainWindow(QWidget* parent)
     // Ctrl+wheel still zooms; the wheel follows whichever VFO was tuned last
     // (right-click/drag on B hands it to B; any A tune takes it back).
     const auto wheelUnit = [this](bool fine) {
-        const bool tight = samActive_
-                        || rigMode_ == Mode::CWU || rigMode_ == Mode::CWL;
-        return tight ? (fine ? 1 : 10) : (fine ? 10 : 100);
+        return fine ? std::max(1, tuneStepHz_ / 10) : tuneStepHz_;
     };
     connect(pan_, &PanadapterWidget::tuneStepRequested, this,
             [this, wheelUnit](int steps, bool fine) {

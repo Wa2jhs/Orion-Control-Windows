@@ -356,6 +356,7 @@ private:
     // widgets are owned by the VFO blocks (ui/VfoBlock).
     VfoBlock*    vfoBlock_[2] = {};
     ZoomBlock*   zoomBlock_ = nullptr;          // ui/ZoomBlock (top strip)
+    int          tuneStepHz_ = 100;             // STEP selector (10/100/1000 Hz)
     QSlider*     volSl_[2]   = {};            // [0]=A/main, [1]=B/sub
     QLabel*      volLbl_[2]  = {};
     QToolButton* muteBtn_[2] = {};
