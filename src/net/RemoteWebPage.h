@@ -117,6 +117,26 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;heigh
 .kp-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
 .kp-key{padding:14px;font-size:20px;font-weight:700;background:var(--card2);border:1px solid var(--line);
   color:var(--txt);border-radius:10px;}
+.pane-hdr{display:none;}
+/* Tablet / iPad responsive 2-column dashboard — iPhone (<768 px) is untouched */
+@media (min-width:768px){
+  body{max-width:1160px;padding:max(14px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(22px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));}
+  .topbar{margin-bottom:12px;}
+  .brand{font-size:18px;}
+  .layout-grid{display:grid;grid-template-columns:1.05fr 1fr;gap:14px;align-items:start;}
+  .card{padding:14px;margin-bottom:12px;border-radius:16px;}
+  .freq{font-size:48px;padding:10px 0 8px;}
+  .freq .hz{font-size:34px;}
+  .freq.sub{font-size:20px;}
+  .jog{height:56px;font-size:12px;margin:10px 0;}
+  .step-btn,.chip{padding:11px 4px;font-size:14px;}
+  .bars{height:18px;gap:4px;}
+  .meter-val{font-size:17px;}
+  .tabs{display:none;}
+  .pane{display:block !important;}
+  .pane-hdr{display:block;font-size:11px;color:var(--blue);font-weight:800;letter-spacing:1px;margin:0 0 8px;}
+  .mox-btn{padding:18px;font-size:18px;}
+}
 </style>
 </head>
 <body>
@@ -129,6 +149,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;heigh
 </div>
 <div id="txBanner" class="tx-banner">TRANSMITTING (MOX ON)</div>
 
+<div class="layout-grid">
+<div class="col-left">
 <div class="card">
   <div class="meter-row">
     <span id="meterLabel">S-METER</span>
@@ -193,7 +215,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;heigh
     </div>
   </div>
 </div>
+</div><!-- /col-left -->
 
+<div class="col-right">
 <div class="card">
   <div class="sec-lbl">BAND</div>
   <div id="bandGrid" class="grid-band" style="margin-bottom:10px;"></div>
@@ -211,6 +235,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;heigh
 )html",
 R"html(
 <div id="pane-rx" class="card pane on">
+  <div class="pane-hdr">RECEIVER (RX)</div>
   <div class="sl-row">
     <div class="sl-name">AF VOL</div>
     <button class="sl-step" data-sl="afVol" data-d="-1">−</button>
@@ -243,6 +268,7 @@ R"html(
 </div>
 
 <div id="pane-dsp" class="card pane">
+  <div class="pane-hdr">DSP / AGC</div>
   <div class="sec-lbl">AGC</div>
   <div class="att-row" style="margin-top:0;margin-bottom:10px;">
     <button class="chip" data-agc="F">F</button>
@@ -296,6 +322,7 @@ R"html(
 </div>
 
 <div id="pane-tx" class="card pane">
+  <div class="pane-hdr">TRANSMIT (TX)</div>
   <div class="sl-row">
     <div class="sl-name">PWR</div>
     <button class="sl-step" data-sl="txPower" data-d="-1">−</button>
@@ -330,6 +357,8 @@ R"html(
   </div>
   <button id="btnMox" class="mox-btn">MOX / PTT (OFF)</button>
 </div>
+</div><!-- /col-right -->
+</div><!-- /layout-grid -->
 
 <div id="pinModal" class="overlay">
   <div class="modal">
