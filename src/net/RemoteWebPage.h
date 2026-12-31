@@ -190,7 +190,12 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;heigh
     <span id="bandTag" class="band-tag">--</span>
   </div>
   <div id="freqA" class="freq">7.150.<span class="hz">000</span></div>
-  <div id="jog" class="jog">DRAG TO TUNE</div>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0 4px;" id="stepSel">
+    <button class="chip" data-jstep="10" style="padding:6px 2px;font-size:12px;">10 Hz</button>
+    <button class="chip" data-jstep="100" style="padding:6px 2px;font-size:12px;">100 Hz</button>
+    <button class="chip" data-jstep="1000" style="padding:6px 2px;font-size:12px;">1 kHz</button>
+  </div>
+  <div id="jog" class="jog">DRAG TO TUNE (100 Hz)</div>
   <div class="step-grid" style="margin-bottom:6px;">
     <button class="step-btn" data-step="-10000">−10k</button>
     <button class="step-btn" data-step="-1000">−1k</button>
@@ -660,6 +665,22 @@ R"html(<script>
     };
   });
 
+  // Step size selector (10 Hz / 100 Hz / 1 kHz) persisted in localStorage
+  let jogStepHz = Number(localStorage.getItem('orion_step') || 100);
+  if (![10,100,1000].includes(jogStepHz)) jogStepHz = 100;
+  function updateStepUi(){
+    document.querySelectorAll('[data-jstep]').forEach(b => b.classList.toggle('on', Number(b.dataset.jstep) === jogStepHz));
+    $('jog').textContent = 'DRAG TO TUNE (' + (jogStepHz >= 1000 ? '1 kHz' : jogStepHz + ' Hz') + ')';
+  }
+  document.querySelectorAll('[data-jstep]').forEach(b => {
+    b.onclick = () => {
+      jogStepHz = Number(b.dataset.jstep);
+      localStorage.setItem('orion_step', String(jogStepHz));
+      updateStepUi();
+    };
+  });
+  updateStepUi();
+
   // Thumb drag-to-tune jog strip
   const jog = $('jog');
   let jogX = null, jogAcc = 0, jogT = null;
@@ -667,7 +688,7 @@ R"html(<script>
   jog.addEventListener('pointermove', e => {
     if (jogX === null) return;
     const dx = e.clientX - jogX; jogX = e.clientX;
-    const step = (state && (state.mode==='CWU'||state.mode==='CWL')) ? 20 : 100;
+    const step = jogStepHz;
     jogAcc += Math.round(dx * 0.45) * step;
     if (Math.abs(jogAcc) >= step && !jogT){
       const d = jogAcc; jogAcc = 0;
