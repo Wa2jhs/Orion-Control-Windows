@@ -102,12 +102,36 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     auto* modeGrid = new QGridLayout(modeBox);
     modeGrid->setContentsMargins(0, 4, 0, 0);
     modeGrid->setSpacing(4);
+    // Synced MAIN | SUB selector right inside MODE so either receiver's mode
+    // can be switched directly from here (mirrored with the toggle in RX).
+    modeRxRow_ = new QWidget;
+    auto* modeRxLay = new QHBoxLayout(modeRxRow_);
+    modeRxLay->setContentsMargins(0, 0, 0, 0);
+    modeRxLay->setSpacing(3);
+    modeRxMainBtn_ = makeButton("MAIN");
+    modeRxSubBtn_  = makeButton("SUB");
+    modeRxMainBtn_->setMinimumHeight(22);
+    modeRxSubBtn_->setMinimumHeight(22);
+    modeRxMainBtn_->setChecked(true);
+    modeRxMainBtn_->setToolTip("MODE buttons drive the main receiver (VFO A)");
+    modeRxSubBtn_->setToolTip("MODE buttons drive the sub receiver (VFO B)");
+    modeRxLay->addWidget(modeRxMainBtn_);
+    modeRxLay->addWidget(modeRxSubBtn_);
+    auto* modeRxGroup = new QButtonGroup(this);
+    modeRxGroup->setExclusive(true);
+    modeRxGroup->addButton(modeRxMainBtn_, 0);
+    modeRxGroup->addButton(modeRxSubBtn_, 1);
+    connect(modeRxGroup, &QButtonGroup::idClicked, this, [this](int id) {
+        showRxTarget(id == 1);
+        emit rxTargetChanged(id == 1);
+    });
+    modeGrid->addWidget(modeRxRow_, 0, 0, 1, 2);
     modeGroup_ = new QButtonGroup(this);
     modeGroup_->setExclusive(true);
     for (int i = 0; i < 6; ++i) {
         auto* b = makeButton(kModes[i].label);
         modeGroup_->addButton(b, i);
-        modeGrid->addWidget(b, i / 2, i % 2);
+        modeGrid->addWidget(b, i / 2 + 1, i % 2);
     }
     connect(modeGroup_, &QButtonGroup::idClicked, this,
             [this](int id) { emit modeSelected(kModes[id].mode); });
@@ -118,14 +142,14 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     samBtn_->setToolTip("Synchronous-AM style reception: switches to a sideband —\n"
                         "zero-beat the AM carrier; wheel steps 10 Hz, 1 Hz with Shift.\n"
                         "Turning it off returns to your previous mode and filter.");
-    modeGrid->addWidget(samBtn_, 3, 0);
+    modeGrid->addWidget(samBtn_, 4, 0);
     connect(samBtn_, &QPushButton::toggled, this, [this](bool on) {
         if (!samBtn_->signalsBlocked()) emit samToggled(on);
     });
     digBtn_ = makeButton("DIG");
     digBtn_->setToolTip("Digital audio: rear line-in on, mic + speech processor off\n"
                         "(your voice settings come back when turned off)");
-    modeGrid->addWidget(digBtn_, 3, 1);
+    modeGrid->addWidget(digBtn_, 4, 1);
     connect(digBtn_, &QPushButton::toggled, this, [this](bool on) {
         if (!digBtn_->signalsBlocked()) emit digitalToggled(on);
     });
@@ -139,7 +163,7 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
                         "space with your callsign at the end of each over, and the FreeDV\n"
                         "window (stations on the air, heard calls, Log QSO). Off restores\n"
                         "everything as it was.");
-    modeGrid->addWidget(fdvBtn_, 4, 0);
+    modeGrid->addWidget(fdvBtn_, 5, 0);
     connect(fdvBtn_, &QPushButton::toggled, this, [this](bool on) {
         if (!fdvBtn_->signalsBlocked()) emit fdvToggled(on);
     });
@@ -151,7 +175,7 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
                         "press again to close both. Lit while WSJT-X is running —\n"
                         "DIG stays on and LIVE stands down; MOX / voice keyer /\n"
                         "over-air replay are refused while it transmits.");
-    modeGrid->addWidget(ft8Btn_, 4, 1);
+    modeGrid->addWidget(ft8Btn_, 5, 1);
     connect(ft8Btn_, &QPushButton::clicked, this, [this] {
         const QSignalBlocker b(ft8Btn_);
         ft8Btn_->setChecked(!ft8Btn_->isChecked());   // the light is ours
@@ -165,7 +189,7 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
                          "the RTTY deck under the pan reading the radio's audio and\n"
                          "sending through the SignaLink with CAT PTT. USB/LSB flip the\n"
                          "sideband; off restores mode, filter and TX filter.");
-    modeGrid->addWidget(rttyBtn_, 5, 0);
+    modeGrid->addWidget(rttyBtn_, 6, 0);
     connect(rttyBtn_, &QPushButton::toggled, this, [this](bool on) {
         if (!rttyBtn_->signalsBlocked()) emit rttyToggled(on);
     });
@@ -607,12 +631,55 @@ void ControlPanel::showRxTarget(bool sub) {
         rxMainBtn_->setChecked(!sub);
         rxSubBtn_->setChecked(sub);
     }
+    if (modeRxMainBtn_ && modeRxSubBtn_) {
+        QSignalBlocker b1(modeRxMainBtn_), b2(modeRxSubBtn_);
+        modeRxMainBtn_->setChecked(!sub);
+        modeRxSubBtn_->setChecked(sub);
+    }
+    // Pseudo-modes (SAM/DIG/FreeDV/FT8/RTTY) drive the main receiver and TX
+    // audio chain; grey them while SUB is selected so only USB..FM act on SUB.
+    for (QPushButton* b : {samBtn_, fdvBtn_, ft8Btn_, rttyBtn_}) {
+        if (!b) continue;
+        b->setEnabled(!sub);
+        if (sub) b->setToolTip(QStringLiteral("Main receiver only"));
+    }
+    if (digBtn_ && !reduced_) {
+        digBtn_->setEnabled(!sub);
+        digBtn_->setToolTip(sub
+            ? QStringLiteral("Main receiver only")
+            : QStringLiteral("Digital audio: rear line-in on, mic + speech processor off\n"
+                             "(your voice settings come back when turned off)"));
+    }
+    if (!sub) {
+        if (samBtn_) samBtn_->setToolTip(
+            "Synchronous-AM style reception: switches to a sideband —\n"
+            "zero-beat the AM carrier; wheel steps 10 Hz, 1 Hz with Shift.\n"
+            "Turning it off returns to your previous mode and filter.");
+        if (fdvBtn_) fdvBtn_->setToolTip(
+            "FreeDV digital voice (RADE): LSB on 160/80/40 m, USB on 60 m and up\n"
+            "(FreeDV's calling-frequency table; USB/LSB flip it), wide filter, speech processor off,\n"
+            "line input, SDR decoding RADE (power stays yours), transmit by MOX /\n"
+            "space with your callsign at the end of each over, and the FreeDV\n"
+            "window (stations on the air, heard calls, Log QSO). Off restores\n"
+            "everything as it was.");
+        if (ft8Btn_) ft8Btn_->setToolTip(
+            "Start WSJT-X + GridTracker2 (or bring them to the front);\n"
+            "press again to close both. Lit while WSJT-X is running —\n"
+            "DIG stays on and LIVE stands down; MOX / voice keyer /\n"
+            "over-air replay are refused while it transmits.");
+        if (rttyBtn_) rttyBtn_->setToolTip(
+            "RTTY (AFSK, 45.45 Bd, 170 Hz, mark 2125 Hz): LSB, line input,\n"
+            "the RTTY deck under the pan reading the radio's audio and\n"
+            "sending through the SignaLink with CAT PTT. USB/LSB flip the\n"
+            "sideband; off restores mode, filter and TX filter.");
+    }
     // Hardware NB answers as the main's on the sub, and the notch / SAF
     // marker lives on the main's passband: grey them while SUB is selected.
-    // PBT too: it always drives the main (filters are the radio's tracking).
+    // PBT follows rxTarget_ (MAIN -> *RMP, SUB -> *RSP).
     if (pbtBox_) {
-        pbtBox_->setEnabled(!sub);
-        pbtBox_->setToolTip(sub ? QStringLiteral("Main receiver only") : QString());
+        pbtBox_->setEnabled(true);
+        pbtBox_->setToolTip(sub ? QStringLiteral("Sub receiver PBT (VFO B)")
+                                : QStringLiteral("Main receiver PBT (VFO A)"));
     }
     const bool on = !sub && !reduced_;
     for (QWidget* w : {static_cast<QWidget*>(hwNbBtn_), static_cast<QWidget*>(notchBtn_),
@@ -750,6 +817,7 @@ void ControlPanel::showPbt(int pbtHz) {
 void ControlPanel::setReducedCatSet(bool reduced) {
     reduced_ = reduced;
     if (rxRow_) rxRow_->setVisible(!reduced);       // the Omni has no sub RX
+    if (modeRxRow_) modeRxRow_->setVisible(!reduced);
     const bool on = !reduced;
     const QString tip = on ? QString()
                            : QStringLiteral("Not available on this radio");

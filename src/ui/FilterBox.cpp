@@ -113,7 +113,7 @@ void FilterBox::refreshLabel() {
         QSignalBlocker b(btns_[i]);
         btns_[i]->setChecked(widths_[i] == bw_);
     }
-    pbtBtn_->setEnabled(!locked_ && !sub_);   // PBT is main-only
+    pbtBtn_->setEnabled(!locked_);
 }
 
 } // namespace ttc
