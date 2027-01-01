@@ -215,6 +215,7 @@ private:
     void sendPendingNotch();           // coalesced drag-to-notch serial writes
     void tuneAbsolute(uint64_t hz);    // every tune path funnels through here
     void applyMode(Mode m);            // user mode change (button or band memory)
+    void applySubMode(Mode m);         // sub receiver mode change (*RSM)
     void startManualTune();            // steady carrier for amp/external tuner
     void stopManualTune();
     void showSwrMenu(const QPoint& globalPos);  // right-click TUNE
@@ -367,6 +368,7 @@ private:
     int  preMute_[2] = {50, 50};              // levels to restore on unmute
     uint64_t vfoBHz_ = 7000000;               // last known VFO B dial
     Mode     subMode_ = Mode::LSB;            // sub RX mode (rides with VFO B)
+    Mode     pendingPolledSubMode_ = Mode::LSB;
     // MAIN | SUB toggle on the receive panel: which receiver the AGC..auto-
     // notch controls drive, and each receiver's last-known values (-1 = not
     // heard yet) so the toggle repaints the panel without a round trip.

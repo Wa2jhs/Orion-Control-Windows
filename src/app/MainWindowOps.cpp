@@ -1467,7 +1467,7 @@ void MainWindow::recall60m(int chan) {
     curReg_ = chan;                             // channel index rides curReg_
     QTimer::singleShot(120, this, [this, m = c.mode] {
         applyMode(m);
-        panel_->showMode(m);
+        if (rxTarget_ == Rx::Main) panel_->showMode(m);
     });
     QTimer::singleShot(450, this, [this, bw = c.bwHz] {
         radio_->setBandwidthHz(Rx::Main, bw);
@@ -1498,7 +1498,7 @@ void MainWindow::recall60m(int chan) {
     rigBwHz_  = c.bwHz;                         // optimistic UI; poll confirms
     rigPbtHz_ = 0;
     rigctld_.cacheBandwidth(c.bwHz);
-    panel_->showPbt(0);
+    if (rxTarget_ == Rx::Main) panel_->showPbt(0);
     refreshPassbandOverlay();
     panel_->showBandStackText(QString("STACK %1").arg(c.name));
     QSettings().setValue("band/60/chan", chan);

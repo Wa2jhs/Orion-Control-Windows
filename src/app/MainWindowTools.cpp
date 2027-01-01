@@ -2922,7 +2922,7 @@ void MainWindow::setFdvMode(bool on, bool keepMode) {
             Mode back = fdvSaved_.mode;
             if (back == Mode::USB || back == Mode::LSB) back = fdvSideband(centerHz_);
             applyMode(back);
-            panel_->showMode(back);
+            if (rxTarget_ == Rx::Main) panel_->showMode(back);
             QTimer::singleShot(450, this, [this, bw = fdvSaved_.bw, pbt = fdvSaved_.pbt] {
                 radio_->setBandwidthHz(Rx::Main, bw);
                 radio_->setPbtHz(Rx::Main, pbt);
@@ -3560,7 +3560,7 @@ QJsonObject MainWindow::handleRemoteCmd(const QJsonObject& c) {
         if (!parseRemoteMode(c.value("mode").toString(), m))
             return {{"ok", false}, {"error", "Unknown mode"}};
         applyMode(m);
-        if (panel_) panel_->showMode(m);
+        if (panel_ && rxTarget_ == Rx::Main) panel_->showMode(m);
     } else if (cmd == "bw") {
         const int hz = std::clamp(c.value("hz").toInt(),
                                   radio_->caps().bandwidthMinHz,
@@ -3572,7 +3572,7 @@ QJsonObject MainWindow::handleRemoteCmd(const QJsonObject& c) {
         const int v = std::clamp(c.value("value").toInt(), -2000, 2000);
         rigPbtHz_ = v;
         radio_->setPbtHz(Rx::Main, v);
-        if (panel_) panel_->showPbt(v);
+        if (panel_ && rxTarget_ == Rx::Main) panel_->showPbt(v);
     } else if (cmd == "afVol") {
         const int maxV = radio_->caps().afVolumeMax;
         const int v = std::clamp(c.value("value").toInt(), 0, maxV);

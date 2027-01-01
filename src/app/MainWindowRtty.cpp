@@ -242,7 +242,7 @@ void MainWindow::setRttyMode(bool on, bool keepMode) {
             Mode back = rttySaved_.mode;
             if (back == Mode::USB || back == Mode::LSB) back = fdvSideband(centerHz_);
             applyMode(back);
-            panel_->showMode(back);
+            if (rxTarget_ == Rx::Main) panel_->showMode(back);
         }
         if (!keepMode || rttyNarrow_) {
             QTimer::singleShot(450, this, [this, bw = rttySaved_.bw, pbt = rttySaved_.pbt] {

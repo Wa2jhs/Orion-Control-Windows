@@ -242,7 +242,7 @@ void MainWindow::flipCwSideband() {
     if (rigMode_ == Mode::CWU || rigMode_ == Mode::CWL) {
         const Mode other = rigMode_ == Mode::CWU ? Mode::CWL : Mode::CWU;
         applyMode(other);
-        panel_->showMode(other);
+        if (rxTarget_ == Rx::Main) panel_->showMode(other);
         statusBar()->showMessage(
             QString("CW flip -> %1 (same pitch both ways = zero-beat)")
                 .arg(other == Mode::CWU ? "CWU" : "CWL"), 4000);
@@ -318,7 +318,7 @@ void MainWindow::tuneAbsolute(uint64_t f) {
         if (known && pm != rigMode_ && !cwAlready)
             QTimer::singleShot(120, this, [this, pm] {  // trail the retune:
                 applyMode(pm);                          // the Orion drops cmds
-                panel_->showMode(pm);                   // while it's busy
+                if (rxTarget_ == Rx::Main) panel_->showMode(pm);  // while it's busy
             });
     }
     retuneSdrFor(f, prevDial);
@@ -527,12 +527,25 @@ void MainWindow::applyMode(Mode m) {
     // as soon as the firmware has settled instead of waiting for the slow poll.
     QTimer::singleShot(400, this, [this] { radio_->queryFilter(Rx::Main); });
 }
+
+void MainWindow::applySubMode(Mode m) {
+    radio_->setMode(Rx::Sub, m);
+    subMode_ = m;
+    pendingPolledSubMode_ = m;
+    pushVfoB();
+    if (filterBox_ && rxTarget_ == Rx::Sub)
+        filterBox_->showState(subMode_, subBwHz_, true);
+    // Read back mode and filter after the radio settles: if firmware ignores
+    // *RSM (or sub mode tracking is enabled), the UI snaps back to reality.
+    QTimer::singleShot(400, this, [this] {
+        radio_->queryMode(Rx::Sub);
+        radio_->queryFilter(Rx::Sub);
+    });
+}
 // VFO B's on-screen representation: dial + sub-RX filter edges + TX state.
-// Sideband placement uses the main mode — the radio is set to copy the mode
-// to the sub, and v3 firmware can't set sub mode over CAT anyway.
 void MainWindow::pushVfoB() {
     int lo = 0, hi = 0;
-    edgesFromRig(rigMode_, subBwHz_, subPbtHz_, lo, hi);
+    edgesFromRig(subMode_, subBwHz_, subPbtHz_, lo, hi);
     const char role = txVfo_ == 'B' ? 'T' : (rxVfo_ == 'B' ? 'R' : 'N');
     pan_->setVfoB(vfoBHz_, role, lo, hi);
     refreshTuneBox();                  // split: the box follows B's TX dial
@@ -618,7 +631,7 @@ void MainWindow::sendPendingFilter() {
     rigBwHz_  = pendBwHz_;                          // optimistic; poll will confirm
     rigPbtHz_ = pendPbtHz_;
     rigctld_.cacheBandwidth(pendBwHz_);
-    panel_->showPbt(pendPbtHz_);
+    if (rxTarget_ == Rx::Main) panel_->showPbt(pendPbtHz_);
 }
 
 
