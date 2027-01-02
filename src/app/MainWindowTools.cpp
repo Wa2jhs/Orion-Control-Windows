@@ -3309,15 +3309,15 @@ QString fmtSMeterLabel(double dbS9) {
 
 void MainWindow::setupRemoteUi(QMenu* sdrMenu) {
     if (!sdrMenu) return;
-    QAction* act = sdrMenu->addAction("iPhone Remote…");
-    act->setToolTip("Configure the built-in iPhone remote web app (Wi-Fi / Tailscale)");
+    QAction* act = sdrMenu->addAction("Mobile Remote…");
+    act->setToolTip("Configure the built-in mobile remote web app for iPhone, iPad, and Android (Wi-Fi / Tailscale)");
     connect(act, &QAction::triggered, this, [this] { showRemoteDialog(); });
 }
 
 void MainWindow::showRemoteDialog() {
     QSettings st;
     QDialog dlg(this);
-    dlg.setWindowTitle("iPhone Remote Control");
+    dlg.setWindowTitle("Mobile Remote Control");
     dlg.setMinimumWidth(460);
     dlg.setStyleSheet(
         "QDialog { background: #10161e; color: #dbe5f0; }"
@@ -3332,7 +3332,7 @@ void MainWindow::showRemoteDialog() {
     auto* root = new QVBoxLayout(&dlg);
     root->setSpacing(10);
 
-    auto* enableCb = new QCheckBox("Enable built-in iPhone remote web server", &dlg);
+    auto* enableCb = new QCheckBox("Enable built-in mobile remote web server", &dlg);
     enableCb->setChecked(st.value("remote/enabled", true).toBool());
     root->addWidget(enableCb);
 
@@ -3381,7 +3381,7 @@ void MainWindow::showRemoteDialog() {
     urlLabel->setStyleSheet("background: #0c1016; border: 1px solid #2a3644;"
                             " border-radius: 6px; padding: 8px; color: #ffd23c;"
                             " font-family: Consolas, monospace; font-size: 12px;");
-    root->addWidget(new QLabel("Open on your iPhone (Safari → Share → Add to Home Screen):", &dlg));
+    root->addWidget(new QLabel("Open on your phone or tablet (Safari → Share → Add to Home Screen / Chrome → Add to Home screen):", &dlg));
     root->addWidget(urlLabel);
 
     auto* statusLbl = new QLabel(&dlg);
@@ -3391,10 +3391,10 @@ void MainWindow::showRemoteDialog() {
 
     auto* noteLbl = new QLabel(
         "• Home Wi-Fi: RX audio works immediately over http:// (allow Windows Firewall if prompted).\n"
-        "• iPhone TX Mic requires HTTPS — with free Tailscale installed, run once in PowerShell:\n"
+        "• TX Mic requires HTTPS — with free Tailscale installed, run once in PowerShell:\n"
         "    tailscale serve --bg --https=8443 http://127.0.0.1:8080\n"
         "    tailscale serve --bg --https=8443 --set-path /audio http://127.0.0.1:8081\n"
-        "  then open https://<your-pc>.ts.net:8443/?pin=<PIN> on your iPhone.", &dlg);
+        "  then open https://<your-pc>.ts.net:8443/?pin=<PIN> on your iPhone, iPad, or Android device.", &dlg);
     noteLbl->setWordWrap(true);
     noteLbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
     noteLbl->setStyleSheet("color: #8fa3b8; font-size: 11px;");
@@ -3408,7 +3408,7 @@ void MainWindow::showRemoteDialog() {
         if (remoteWeb_.isRunning()) {
             const QString seen = remoteWeb_.lastClientSeen().isValid()
                 ? QString("last phone seen %1 (%2)").arg(remoteWeb_.lastClientSeen().toString("HH:mm:ss"), remoteWeb_.lastClientIp())
-                : QString("waiting for iPhone connection");
+                : QString("waiting for mobile connection");
             const QString aud = remoteAudio_.isRunning()
                 ? QString(" | Audio :%1 (RX %2, TX %3)")
                       .arg(remoteAudio_.port())
@@ -3470,16 +3470,16 @@ void MainWindow::showRemoteDialog() {
             const bool webOk = remoteWeb_.start(p, pin);
             const bool audOk = remoteAudio_.start(static_cast<quint16>(p + 1), pin);
             if (webOk && audOk) {
-                statusBar()->showMessage(QString("iPhone Remote listening on :%1 (audio :%2)").arg(p).arg(p + 1), 5000);
+                statusBar()->showMessage(QString("Mobile Remote listening on :%1 (audio :%2)").arg(p).arg(p + 1), 5000);
             } else {
-                statusBar()->showMessage(QString("iPhone Remote error: %1 %2")
+                statusBar()->showMessage(QString("Mobile Remote error: %1 %2")
                                              .arg(webOk ? QString() : remoteWeb_.lastError(),
                                                   audOk ? QString() : remoteAudio_.lastError()), 7000);
             }
         } else {
             remoteWeb_.stop();
             remoteAudio_.stop();
-            statusBar()->showMessage("iPhone Remote stopped", 4000);
+            statusBar()->showMessage("Mobile Remote stopped", 4000);
         }
         refreshPreview();
         dlg.accept();
