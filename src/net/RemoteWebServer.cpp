@@ -2,9 +2,15 @@
 #include "net/RemoteWebServer.h"
 #include "net/RemoteWebPage.h"
 
+#include <QBuffer>
+#include <QColor>
+#include <QFont>
 #include <QHostAddress>
+#include <QImage>
 #include <QJsonDocument>
 #include <QNetworkInterface>
+#include <QPainter>
+#include <QPen>
 #include <QTcpSocket>
 #include <QUrl>
 #include <QUrlQuery>
@@ -23,13 +29,69 @@ QByteArray remoteManifestJson() {
   "description": "Remote control for Ten-Tec Orion Windows Control",
   "start_url": "/",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
   "background_color": "#0c1016",
   "theme_color": "#0c1016",
   "icons": [
-    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]
 })json";
+}
+
+QByteArray renderRemoteIconPng(int size) {
+    QImage img(size, size, QImage::Format_ARGB32_Premultiplied);
+    img.fill(QColor("#0c1016"));
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::TextAntialiasing, true);
+    const qreal s = size / 180.0;
+    p.scale(s, s);
+
+    // Outer card matching /icon.svg
+    p.setPen(QPen(QColor("#2a3644"), 4.0));
+    p.setBrush(QColor("#141c26"));
+    p.drawRoundedRect(QRectF(14, 14, 152, 152), 28, 28);
+
+    // Frequency readout bezel
+    p.setPen(QPen(QColor("#314154"), 2.0));
+    p.setBrush(QColor("#0a0e14"));
+    p.drawRoundedRect(QRectF(28, 34, 124, 50), 10, 10);
+
+    // Amber dial readout
+    QFont f;
+    f.setFamily(QStringLiteral("Sans Serif"));
+    f.setPixelSize(30);
+    f.setBold(true);
+    p.setFont(f);
+    p.setPen(QColor("#ffd23c"));
+    p.drawText(QRectF(28, 34, 124, 50), Qt::AlignCenter, QStringLiteral("7.150"));
+
+    // Main tuning knob + dimple
+    p.setPen(QPen(QColor("#6aa5d8"), 4.0));
+    p.setBrush(QColor("#1d2938"));
+    p.drawEllipse(QPointF(90, 126), 28, 28);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor("#ffd23c"));
+    p.drawEllipse(QPointF(102, 115), 5, 5);
+    p.end();
+
+    QByteArray out;
+    QBuffer buf(&out);
+    buf.open(QIODevice::WriteOnly);
+    img.save(&buf, "PNG");
+    return out;
+}
+
+const QByteArray& remoteIconPng192() {
+    static const QByteArray png = renderRemoteIconPng(192);
+    return png;
+}
+
+const QByteArray& remoteIconPng512() {
+    static const QByteArray png = renderRemoteIconPng(512);
+    return png;
 }
 
 QByteArray remoteIconSvg() {
@@ -212,6 +274,14 @@ void RemoteWebServer::handleHttpRequest(QTcpSocket* sock, const QByteArray& rawH
     }
     if (method == "GET" && path == "/icon.svg") {
         sendResponse(sock, 200, "OK", "image/svg+xml", remoteIconSvg());
+        return;
+    }
+    if (method == "GET" && path == "/icon-192.png") {
+        sendResponse(sock, 200, "OK", "image/png", remoteIconPng192());
+        return;
+    }
+    if (method == "GET" && path == "/icon-512.png") {
+        sendResponse(sock, 200, "OK", "image/png", remoteIconPng512());
         return;
     }
     if (method == "GET" && path == "/api/ping") {

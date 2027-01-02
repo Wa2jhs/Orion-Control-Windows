@@ -14,11 +14,14 @@ R"html(<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Orion II">
 <meta name="theme-color" content="#0c1016">
 <link rel="manifest" href="/manifest.json">
-<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
+<link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png">
 <title>Orion II Remote</title>
 <style>
 :root{
@@ -368,7 +371,7 @@ R"html(
 <div id="pinModal" class="overlay">
   <div class="modal">
     <h2>Orion II Remote</h2>
-    <p>Enter the PIN shown in <b>SDR ▾ → iPhone Remote…</b> on your PC.</p>
+    <p>Enter the PIN shown in <b>SDR ▾ → Mobile Remote…</b> on your PC.</p>
     <input id="pinInput" class="pin-in" inputmode="numeric" autocomplete="off" autocorrect="off" autocapitalize="off" maxlength="12" placeholder="PIN">
     <button id="pinSave" class="btn-pri">Unlock</button>
     <div id="pinErr" class="err"></div>
@@ -932,7 +935,7 @@ R"html(  function downsampleToI16(f32, srcRate, dstRate){
   $('btnTxAud').onclick = async () => {
     if (txOn) { stopTxMic(true); return; }
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-      setAudStatus('Use HTTPS (Tailscale Serve) for iPhone mic', 'var(--amber)');
+      setAudStatus('Use HTTPS (Tailscale Serve) for mic', 'var(--amber)');
       return;
     }
     setAudioSession('play-and-record');
